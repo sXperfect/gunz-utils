@@ -8,11 +8,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib
 import os
 import pathlib
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO, cast
+
+try:
+    _accel = importlib.import_module("._accel", package=__package__)
+    _accel_murmurhash3_32: Callable[[bytes, int], int] | None = getattr(
+        _accel, "murmurhash3_32", None
+    )
+    _accel_fnv1a_64: Callable[[bytes], int] | None = getattr(_accel, "fnv1a_64", None)
+except ImportError:
+    _accel_murmurhash3_32 = None
+    _accel_fnv1a_64 = None
 
 # =============================================================================
 # LOCAL APPLICATION IMPORTS
@@ -58,8 +69,8 @@ DEFAULT_CHUNK_SIZE: int = 65536
 SUPPORTED_ALGOS: frozenset[str] = frozenset(
     {"sha256", "sha512", "sha1", "blake2b", "blake2s", "sha3_256", "md5"}
 )
-#? MD5 and SHA-1 remain for compatibility and non-adversarial fingerprints only.
-#? Security-sensitive identity code such as ContentAddressedStore rejects them.
+# ? MD5 and SHA-1 remain for compatibility and non-adversarial fingerprints only.
+# ? Security-sensitive identity code such as ContentAddressedStore rejects them.
 _MIN_SHORT_CHARS: int = 4
 _MAX_SHORT_CHARS: int = 128
 
@@ -429,17 +440,15 @@ def directory_manifest(
         or not isinstance(chunk_size, int)
         or chunk_size <= 0
     ):
-        raise ValueError(
-            f"chunk_size must be a positive integer, got {chunk_size!r}"
-        )
+        raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}")
 
     base = pathlib.Path(root).resolve()
     if not base.is_dir():
         raise NotADirectoryError(str(base))
 
-    #? pathlib.rglob suppresses enumeration errors, which can turn an unreadable
-    #? subtree into a seemingly complete empty manifest. Explicit scans propagate
-    #? errors and never classify entries by following symbolic links.
+    # ? pathlib.rglob suppresses enumeration errors, which can turn an unreadable
+    # ? subtree into a seemingly complete empty manifest. Explicit scans propagate
+    # ? errors and never classify entries by following symbolic links.
     pending = [(base, base.stat())]
     files: list[pathlib.Path] = []
     while pending:
@@ -462,9 +471,9 @@ def directory_manifest(
     manifest: dict[str, str] = {}
     for path in files:
         relative = path.relative_to(base).as_posix()
-        #? Do not silently produce a partial integrity manifest when a file
-        #? changes or secure opening rejects a previously enumerated path.
-        #? Symlinks are already excluded during enumeration.
+        # ? Do not silently produce a partial integrity manifest when a file
+        # ? changes or secure opening rejects a previously enumerated path.
+        # ? Symlinks are already excluded during enumeration.
         with security.open_path_under_base(
             str(base),
             relative,
@@ -512,16 +521,18 @@ def murmurhash3_32(
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an integer")
 
+    if _accel_murmurhash3_32 is not None:
+        return _accel_murmurhash3_32(buf, seed & 0xFFFFFFFF)
+
+    import struct
+
     length = len(buf)
     nblocks = length // 4
     h1 = seed & 0xFFFFFFFF
     c1 = 0xCC9E2D51
     c2 = 0x1B873593
 
-    for i in range(nblocks):
-        idx = i * 4
-        k1 = buf[idx] | (buf[idx + 1] << 8) | (buf[idx + 2]
-                         << 16) | (buf[idx + 3] << 24)
+    for (k1,) in struct.iter_unpack("<I", memoryview(buf)[: nblocks * 4]):
         k1 = (k1 * c1) & 0xFFFFFFFF
         k1 = ((k1 << 15) | (k1 >> 17)) & 0xFFFFFFFF
         k1 = (k1 * c2) & 0xFFFFFFFF
@@ -545,11 +556,11 @@ def murmurhash3_32(
         h1 ^= k1
 
     h1 ^= length
-    h1 ^= (h1 >> 16)
+    h1 ^= h1 >> 16
     h1 = (h1 * 0x85EBCA6B) & 0xFFFFFFFF
-    h1 ^= (h1 >> 13)
+    h1 ^= h1 >> 13
     h1 = (h1 * 0xC2B2AE35) & 0xFFFFFFFF
-    h1 ^= (h1 >> 16)
+    h1 ^= h1 >> 16
     return h1
 
 
@@ -570,6 +581,8 @@ def fnv1a_64(
 ) -> int:
     """Compute 64-bit Fowler-Noll-Vo FNV-1a hash."""
     buf = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    if _accel_fnv1a_64 is not None:
+        return _accel_fnv1a_64(buf)
     h = 0xCBF29CE484222325
     for b in buf:
         h = (h ^ b) & 0xFFFFFFFFFFFFFFFF
@@ -600,11 +613,11 @@ class RollingHash:
         base: int = 256,
         prime: int = 1_000_000_007,
     ) -> None:
-        if isinstance(
-    window_size,
-    bool) or not isinstance(
-        window_size,
-         int) or window_size < 1:
+        if (
+            isinstance(window_size, bool)
+            or not isinstance(window_size, int)
+            or window_size < 1
+        ):
             raise ValueError("window_size must be a positive integer")
         self.window_size = window_size
         self.base = base
@@ -698,7 +711,7 @@ class MerkleTree:
         leaf_list: list[str] = []
         for leaf in leaves:
             buf = leaf.encode("utf-8") if isinstance(leaf, str) else bytes(leaf)
-            leaf_list.append(hashlib.new(hash_algo, buf).hexdigest())
+            leaf_list.append(hashlib.new(hash_algo, b"\x00" + buf).hexdigest())
         if not leaf_list:
             raise ValueError("MerkleTree requires at least one leaf")
         self.leaves = leaf_list
@@ -709,7 +722,7 @@ class MerkleTree:
         left: str,
         right: str,
     ) -> str:
-        combined = (left + right).encode("ascii")
+        combined = b"\x01" + (left + right).encode("ascii")
         return hashlib.new(self.hash_algo, combined).hexdigest()
 
     def _build_tree(self) -> None:
@@ -741,7 +754,7 @@ class MerkleTree:
         proof: list[tuple[str, str]] = []
         idx = leaf_index
         for level in self.levels[:-1]:
-            is_right_sibling = (idx % 2 == 0)
+            is_right_sibling = idx % 2 == 0
             if is_right_sibling:
                 sibling_idx = idx + 1 if idx + 1 < len(level) else idx
                 direction = "right"
@@ -762,9 +775,10 @@ class MerkleTree:
     ) -> bool:
         """Verify an audit proof against a known Merkle root."""
         buf = leaf.encode("utf-8") if isinstance(leaf, str) else bytes(leaf)
-        curr = hashlib.new(hash_algo, buf).hexdigest()
+        curr = hashlib.new(hash_algo, b"\x00" + buf).hexdigest()
         for direction, sibling in proof:
             combined = (sibling + curr) if direction == "left" else (curr + sibling)
-            curr = hashlib.new(hash_algo, combined.encode("ascii")).hexdigest()
+            curr = hashlib.new(
+                hash_algo, b"\x01" + combined.encode("ascii")
+            ).hexdigest()
         return hmac.compare_digest(curr, root)
-

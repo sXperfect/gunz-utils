@@ -72,8 +72,7 @@ def build_network_uri(
     if any(character.isspace() for character in normalized_host):
         raise ValueError("host must not contain whitespace")
     if "\\" in normalized_host or any(
-        ord(character) < 0x20 or ord(character) == 0x7F
-        for character in normalized_host
+        ord(character) < 0x20 or ord(character) == 0x7F for character in normalized_host
     ):
         raise ValueError("host contains invalid authority characters")
     if any(character in normalized_host for character in "@/?#%"):
@@ -98,17 +97,15 @@ def build_network_uri(
                 "host containing ':' must be a valid IPv6 address"
             ) from exc
         if parsed.version != 6:
-            raise ValueError(
-                "host containing ':' must be a valid IPv6 address"
-            )
+            raise ValueError("host containing ':' must be a valid IPv6 address")
         normalized_host = f"[{parsed.compressed}]"
     else:
         try:
             normalized_host = normalized_host.encode("idna").decode("ascii")
         except UnicodeError as exc:
             raise ValueError("host is not a valid DNS name") from exc
-        #? IDNA can map Unicode characters into authority delimiters. Validate
-        #? the actual encoded host before combining distinct URI components.
+        # ? IDNA can map Unicode characters into authority delimiters. Validate
+        # ? the actual encoded host before combining distinct URI components.
         if any(character in normalized_host for character in "@/?#%:[]"):
             raise ValueError("host contains invalid authority delimiters")
         if "\\" in normalized_host or any(
@@ -117,9 +114,7 @@ def build_network_uri(
         ):
             raise ValueError("host contains invalid authority characters")
     if port is not None and (
-        isinstance(port, bool)
-        or not isinstance(port, int)
-        or not 1 <= port <= 65535
+        isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
     ):
         raise ValueError("port must be an integer in the range 1..65535")
     if username is not None:
@@ -141,7 +136,8 @@ def build_network_uri(
     if query is not None:
         if isinstance(query, (str, bytes, bytearray)):
             raise TypeError(
-                "query must be a Mapping or Sequence of pairs, not a string")
+                "query must be a Mapping or Sequence of pairs, not a string"
+            )
         if not isinstance(query, (Mapping, Sequence)):
             raise TypeError("query must be a Mapping or Sequence of pairs")
 
@@ -161,11 +157,7 @@ def build_network_uri(
         normalized_path = "/" + normalized_path
     encoded_path = quote(normalized_path, safe="/:@")
 
-    encoded_query = (
-        urlencode(query, doseq=True)
-        if query is not None
-        else ""
-    )
+    encoded_query = urlencode(query, doseq=True) if query is not None else ""
     return urlunsplit(
         (
             scheme.casefold(),
@@ -223,11 +215,7 @@ def tcp_reachable(
     """
     if not isinstance(host, str) or not host.strip():
         raise ValueError("host must be a non-empty string")
-    if (
-        isinstance(port, bool)
-        or not isinstance(port, int)
-        or not 1 <= port <= 65535
-    ):
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError("port must be an integer in the range 1..65535")
     if (
         isinstance(timeout, bool)
@@ -275,9 +263,7 @@ def tcp_reachable(
     if not resolved:
         return False
     if any(_is_non_public_address(address) for address in resolved):
-        raise ValueError(
-            "connection to non-public IP addresses is disallowed"
-        )
+        raise ValueError("connection to non-public IP addresses is disallowed")
 
     deadline = time.monotonic() + float(timeout)
     for address in resolved:
@@ -360,6 +346,30 @@ def is_loopback_host(
         return False
 
 
+def reject_private_host(
+    host: str,
+) -> str:
+    """Validate that a host or IP literal is not a private, loopback, or link-local
+    target.
+    """
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("host must be a non-empty string")
+    cleaned = host.strip()
+    if is_loopback_host(cleaned):
+        raise ValueError(f"host {host!r} is a forbidden loopback target")
+    bare = (
+        cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
+    )
+    bare = bare.split("%", 1)[0]
+    try:
+        ipaddress.ip_address(bare)
+    except ValueError:
+        return cleaned
+    if _is_non_public_address(bare):
+        raise ValueError(f"IP address {host!r} is not publicly routable")
+    return cleaned
+
+
 def sanitize_uri(
     uri: str,
     replacement: str = "***",
@@ -378,11 +388,8 @@ def sanitize_uri(
         redacted_userinfo = replacement
     new_netloc = f"{redacted_userinfo}@{host}"
     return urlunsplit(
-    (parts.scheme,
-    new_netloc,
-    parts.path,
-    parts.query,
-     parts.fragment))
+        (parts.scheme, new_netloc, parts.path, parts.query, parts.fragment)
+    )
 
 
 __all__ = [
@@ -391,6 +398,7 @@ __all__ = [
     "is_loopback_host",
     "is_public_ip",
     "parse_network_uri",
+    "reject_private_host",
     "sanitize_uri",
     "tcp_reachable",
 ]

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 import unittest
@@ -1014,10 +1015,8 @@ class TestWorkflowDAGAsyncAndCompensation(unittest.IsolatedAsyncioTestCase):
             _out: object,
         ) -> None:
             while not released.is_set():
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await released.wait()
-                except asyncio.CancelledError:
-                    pass  #? suppress cancellation
 
         async def stage_2(
             _deps: dict[str, object],

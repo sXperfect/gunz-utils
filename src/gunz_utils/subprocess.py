@@ -56,7 +56,8 @@ def _validate_command_args(
         arg_list = list(args)
     except TypeError as exc:
         raise TypeError(
-            f"args must be an iterable of strings, got {type(args).__name__}") from exc
+            f"args must be an iterable of strings, got {type(args).__name__}"
+        ) from exc
     if not arg_list:
         raise ValueError("args must not be empty")
     for arg in arg_list:
@@ -73,10 +74,9 @@ class CommandError(RuntimeError):
     def __init__(self,
         result: CommandResult,
     ) -> None:
-        super().__init__(
-            f"command failed with exit code {result.returncode}"
-        )
+        super().__init__(f"command failed with exit code {result.returncode}")
         self.result = result
+
 
 class CommandOutputLimitError(RuntimeError):
     """Raised when captured command output exceeds the configured limit."""
@@ -224,8 +224,8 @@ def _read_bounded_pipe(
     """
     try:
         read_chunk = getattr(stream, "read1", stream.read)
-        #? POSIX pipe readiness lets cleanup interrupt a silent inherited pipe
-        #? even if its holder has escaped the owned process group.
+        # ? POSIX pipe readiness lets cleanup interrupt a silent inherited pipe
+        # ? even if its holder has escaped the owned process group.
         selector = selectors.DefaultSelector() if os.name == "posix" else None
         try:
             if selector is not None:
@@ -362,10 +362,10 @@ def _run_command_bounded(
             process.wait(timeout=max(0.0, cleanup_deadline - time.monotonic()))
         for thread in started_threads:
             thread.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
-        #? Readers own their pipes once started. Never close a buffered stream
-        #? from another thread while it may hold the stream's blocking-read lock.
-        #? Windows cannot poll anonymous pipes; a descendant outside supported
-        #? process cleanup may retain a daemon reader until it closes its pipe.
+        # ? Readers own their pipes once started. Never close a buffered stream
+        # ? from another thread while it may hold the stream's blocking-read lock.
+        # ? Windows cannot poll anonymous pipes; a descendant outside supported
+        # ? process cleanup may retain a daemon reader until it closes its pipe.
         for index, cleanup_pipe in enumerate((stdout_pipe, stderr_pipe)):
             if cleanup_pipe is not None and (
                 index >= len(threads) or threads[index] not in started_threads
@@ -848,23 +848,37 @@ def kill_process_tree(
     pid: int,
     timeout: float = 2.0,
 ) -> None:
-    """Recursively kill a process and its child processes."""
+    """Terminate a process/process group, escalating to SIGKILL after timeout."""
     if os.name != "posix":
-        try:
+        with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
         return
 
-    #? POSIX: Send signal to process group if possible
-    try:
+    pgid: int | None = None
+    with contextlib.suppress(OSError, ProcessLookupError):
         pgid = os.getpgid(pid)
-        os.killpg(pgid, signal.SIGTERM)
+
+    sig_target = pgid if pgid is not None else pid
+    send = os.killpg if pgid is not None else os.kill
+
+    try:
+        send(sig_target, signal.SIGTERM)
     except (OSError, ProcessLookupError):
+        return
+
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while time.monotonic() < deadline:
+        with contextlib.suppress(OSError):
+            os.waitpid(pid, os.WNOHANG)
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, 0)
         except OSError:
-            pass
+            return
+        time.sleep(0.02)
+
+    with contextlib.suppress(OSError, ProcessLookupError):
+        send(sig_target, signal.SIGKILL)
+        os.waitpid(pid, os.WNOHANG)
 
 
 def stream_command_output(
@@ -872,42 +886,91 @@ def stream_command_output(
     *,
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+    timeout: float | None = None,
+    max_output_bytes: int | None = None,
 ) -> Iterator[tuple[float, str, str]]:
-    """Stream command output line by line with timestamps and stream tags
-    ('stdout'/'stderr').
+    """Stream command output line by line with optional timeout and output byte
+    limits.
     """
     arg_list = _validate_command_args(args)
+    timeout = _validate_timeout_value(timeout, name="timeout")
+    _validate_output_limit(max_output_bytes)
+    deadline = None if timeout is None else time.monotonic() + timeout
     proc = subprocess.Popen(
         arg_list,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=cwd,
         env=None if env is None else {**os.environ, **env},
-        text=True,
+        start_new_session=os.name == "posix",
     )
     if proc.stdout is None or proc.stderr is None:
+        proc.terminate()
+        proc.wait()
         return
 
     sel = selectors.DefaultSelector()
-    sel.register(proc.stdout, selectors.EVENT_READ, data="stdout")
-    sel.register(proc.stderr, selectors.EVENT_READ, data="stderr")
+    buffers: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+    total_bytes = 0
+    try:
+        sel.register(proc.stdout, selectors.EVENT_READ, data="stdout")
+        sel.register(proc.stderr, selectors.EVENT_READ, data="stderr")
 
-    active_streams = 2
-    while active_streams > 0:
-        events = sel.select(timeout=0.1)
-        for key, _ in events:
-            stream_name = key.data
-            stream_obj = key.fileobj
-            line = stream_obj.readline()  # type: ignore[union-attr]
-            if line:
-                yield (time.time(), stream_name, line)
-            else:
-                sel.unregister(stream_obj)
-                active_streams -= 1
-        if proc.poll() is not None and not events:
-            break
-
-    proc.wait()
+        while sel.get_map():
+            wait_s = 0.1
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise subprocess.TimeoutExpired(arg_list, timeout or 0.0)
+                wait_s = min(wait_s, rem)
+            events = sel.select(timeout=wait_s)
+            for key, _ in events:
+                stream_name = key.data
+                stream_obj = key.fileobj
+                chunk = os.read(stream_obj.fileno(), 4096)  # type: ignore[union-attr]
+                buf = buffers[stream_name]
+                if not chunk:
+                    sel.unregister(stream_obj)
+                    if buf:
+                        yield (time.time(), stream_name, buf.decode(encoding, errors))
+                        buf.clear()
+                else:
+                    total_bytes += len(chunk)
+                    if max_output_bytes is not None and total_bytes > max_output_bytes:
+                        raise CommandOutputLimitError(
+                            f"command output exceeded {max_output_bytes} bytes"
+                        )
+                    buf.extend(chunk)
+                    while (nl := buf.find(b"\n")) != -1:
+                        line_bytes = bytes(buf[: nl + 1])
+                        del buf[: nl + 1]
+                        yield (
+                            time.time(),
+                            stream_name,
+                            line_bytes.decode(encoding, errors),
+                        )
+            if proc.poll() is not None and not events and not sel.get_map():
+                break
+    finally:
+        sel.close()
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+                proc.wait()
+        else:
+            proc.wait()
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
 
 
 __all__ = [

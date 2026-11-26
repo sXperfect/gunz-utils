@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing
 import os
 import sqlite3
@@ -223,10 +224,8 @@ class _Worker:
 
     def close(self) -> None:
         if self.process.is_alive():
-            try:
+            with contextlib.suppress((BrokenPipeError, EOFError, OSError)):
                 self.send("stop")
-            except (BrokenPipeError, EOFError, OSError):
-                pass
             self.process.join(1)
         if self.process.is_alive():
             self.process.terminate()

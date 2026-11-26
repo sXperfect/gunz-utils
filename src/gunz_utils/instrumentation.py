@@ -63,6 +63,12 @@ class Timing:
 
 
 class Timer:
+    """Minimal named context-manager timer recording a :class:`Timing` result.
+
+    For stopwatch controls (`start`/`stop`/`lap`/`elapsed`), see
+    :class:`gunz_utils.timing.Timer`.
+    """
+
     def __init__(self,
         name: str,
     ) -> None:
@@ -103,7 +109,6 @@ class Timer:
 
 
 __all__ = ["Counter", "Timer", "Timing", "Trace", "TraceEvent"]
-
 
 
 @dataclass(frozen=True)

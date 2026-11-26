@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import os
 import platform
 import re
@@ -116,10 +117,47 @@ def get_exception_chain(
     return chain
 
 
+def has_native_accel() -> bool:
+    """Return True if the compiled ``_accel`` C extension is active."""
+    try:
+        mod = importlib.import_module("._accel", package=__package__)
+        fn = getattr(mod, "has_accel", None)
+        return bool(fn()) if callable(fn) else False
+    except ImportError:
+        return False
+
+
+def native_accel_status() -> dict[str, Any]:
+    """Report availability of compiled native acceleration kernels."""
+    expected = (
+        "encode_uvarint",
+        "decode_uvarint",
+        "encode_zigzag",
+        "decode_zigzag",
+        "is_json_clean",
+        "fast_summary",
+        "fast_pareto_2d",
+        "fast_physical_lines",
+        "murmurhash3_32",
+        "fnv1a_32",
+        "fnv1a_64",
+        "levenshtein_distance",
+        "damerau_levenshtein_distance",
+    )
+    try:
+        mod = importlib.import_module("._accel", package=__package__)
+        available = {name: callable(getattr(mod, name, None)) for name in expected}
+        return {"loaded": True, "kernels": available}
+    except ImportError:
+        return {"loaded": False, "kernels": {name: False for name in expected}}
+
+
 __all__ = [
     "capture_system_diagnostics",
     "exception_dict",
     "format_exception_summary",
     "get_exception_chain",
+    "has_native_accel",
+    "native_accel_status",
     "sanitize_traceback",
 ]

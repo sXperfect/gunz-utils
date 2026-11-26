@@ -1355,6 +1355,149 @@ static PyObject *py_fast_physical_lines(PyObject *self, PyObject *args) {
     return lines;
 }
 
+static PyObject *py_murmurhash3_32(PyObject *self, PyObject *args) {
+    Py_buffer view;
+    unsigned int seed = 0;
+    if (!PyArg_ParseTuple(args, "y*|I", &view, &seed)) {
+        return NULL;
+    }
+    const uint8_t *data = (const uint8_t *)view.buf;
+    Py_ssize_t len = view.len;
+    Py_ssize_t nblocks = len / 4;
+    uint32_t h1 = (uint32_t)seed;
+    const uint32_t c1 = 0xcc9e2d51U;
+    const uint32_t c2 = 0x1b873593U;
+
+    for (Py_ssize_t i = 0; i < nblocks; i++) {
+        Py_ssize_t idx = i * 4;
+        uint32_t k1 = (uint32_t)data[idx]
+            | ((uint32_t)data[idx + 1] << 8)
+            | ((uint32_t)data[idx + 2] << 16)
+            | ((uint32_t)data[idx + 3] << 24);
+        k1 *= c1;
+        k1 = (k1 << 15) | (k1 >> 17);
+        k1 *= c2;
+        h1 ^= k1;
+        h1 = (h1 << 13) | (h1 >> 19);
+        h1 = h1 * 5U + 0xe6546b64U;
+    }
+
+    const uint8_t *tail = data + nblocks * 4;
+    uint32_t k1 = 0;
+    switch (len & 3) {
+        case 3: k1 ^= (uint32_t)tail[2] << 16; /* fallthrough */
+        case 2: k1 ^= (uint32_t)tail[1] << 8;  /* fallthrough */
+        case 1:
+            k1 ^= (uint32_t)tail[0];
+            k1 *= c1;
+            k1 = (k1 << 15) | (k1 >> 17);
+            k1 *= c2;
+            h1 ^= k1;
+    }
+    h1 ^= (uint32_t)len;
+    h1 ^= h1 >> 16;
+    h1 *= 0x85ebca6bU;
+    h1 ^= h1 >> 13;
+    h1 *= 0xc2b2ae35U;
+    h1 ^= h1 >> 16;
+
+    PyBuffer_Release(&view);
+    return PyLong_FromUnsignedLong((unsigned long)h1);
+}
+
+static PyObject *py_fnv1a_32(PyObject *self, PyObject *args) {
+    Py_buffer view;
+    if (!PyArg_ParseTuple(args, "y*", &view)) {
+        return NULL;
+    }
+    const uint8_t *data = (const uint8_t *)view.buf;
+    uint32_t h = 0x811c9dc5U;
+    for (Py_ssize_t i = 0; i < view.len; i++) {
+        h ^= (uint32_t)data[i];
+        h *= 0x01000193U;
+    }
+    PyBuffer_Release(&view);
+    return PyLong_FromUnsignedLong((unsigned long)h);
+}
+
+static PyObject *py_fnv1a_64(PyObject *self, PyObject *args) {
+    Py_buffer view;
+    if (!PyArg_ParseTuple(args, "y*", &view)) {
+        return NULL;
+    }
+    const uint8_t *data = (const uint8_t *)view.buf;
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (Py_ssize_t i = 0; i < view.len; i++) {
+        h ^= (uint64_t)data[i];
+        h *= 0x100000001b3ULL;
+    }
+    PyBuffer_Release(&view);
+    return PyLong_FromUnsignedLongLong((unsigned long long)h);
+}
+
+static PyObject *py_levenshtein_distance(PyObject *self, PyObject *args) {
+    PyObject *a_obj, *b_obj;
+    Py_ssize_t max_dist = -1;
+    if (!PyArg_ParseTuple(args, "UU|n", &a_obj, &b_obj, &max_dist)) {
+        return NULL;
+    }
+    Py_ssize_t len_a = PyUnicode_GET_LENGTH(a_obj);
+    Py_ssize_t len_b = PyUnicode_GET_LENGTH(b_obj);
+    if (len_a > len_b) {
+        PyObject *tmp_o = a_obj; a_obj = b_obj; b_obj = tmp_o;
+        Py_ssize_t tmp_l = len_a; len_a = len_b; len_b = tmp_l;
+    }
+    if (max_dist >= 0 && (len_b - len_a) > max_dist) {
+        return PyLong_FromSsize_t(max_dist + 1);
+    }
+    if (len_a == 0) {
+        Py_ssize_t d = (max_dist >= 0 && len_b > max_dist) ? (max_dist + 1) : len_b;
+        return PyLong_FromSsize_t(d);
+    }
+    int kind_a = PyUnicode_KIND(a_obj);
+    void *data_a = PyUnicode_DATA(a_obj);
+    int kind_b = PyUnicode_KIND(b_obj);
+    void *data_b = PyUnicode_DATA(b_obj);
+
+    Py_ssize_t *prev = (Py_ssize_t *)PyMem_Malloc((size_t)(len_a + 1) * sizeof(Py_ssize_t));
+    Py_ssize_t *curr = (Py_ssize_t *)PyMem_Malloc((size_t)(len_a + 1) * sizeof(Py_ssize_t));
+    if (!prev || !curr) {
+        PyMem_Free(prev);
+        PyMem_Free(curr);
+        return PyErr_NoMemory();
+    }
+    for (Py_ssize_t i = 0; i <= len_a; i++) prev[i] = i;
+    Py_ssize_t inf = len_a + len_b + 1;
+
+    for (Py_ssize_t j = 1; j <= len_b; j++) {
+        Py_UCS4 ch_b = PyUnicode_READ(kind_b, data_b, j - 1);
+        for (Py_ssize_t i = 0; i <= len_a; i++) curr[i] = inf;
+        Py_ssize_t lo = (max_dist >= 0 && j - max_dist > 1) ? (j - max_dist) : 1;
+        Py_ssize_t hi = (max_dist >= 0 && j + max_dist < len_a) ? (j + max_dist) : len_a;
+        if (max_dist < 0 || j <= max_dist) curr[0] = j;
+        Py_ssize_t row_min = curr[0];
+        for (Py_ssize_t i = lo; i <= hi; i++) {
+            Py_ssize_t cost = (PyUnicode_READ(kind_a, data_a, i - 1) == ch_b) ? 0 : 1;
+            Py_ssize_t v = curr[i - 1] + 1;
+            if (prev[i] + 1 < v) v = prev[i] + 1;
+            if (prev[i - 1] + cost < v) v = prev[i - 1] + cost;
+            curr[i] = v;
+            if (v < row_min) row_min = v;
+        }
+        if (max_dist >= 0 && row_min > max_dist) {
+            PyMem_Free(prev);
+            PyMem_Free(curr);
+            return PyLong_FromSsize_t(max_dist + 1);
+        }
+        Py_ssize_t *tmp = prev; prev = curr; curr = tmp;
+    }
+    Py_ssize_t res = prev[len_a];
+    PyMem_Free(prev);
+    PyMem_Free(curr);
+    if (max_dist >= 0 && res > max_dist) res = max_dist + 1;
+    return PyLong_FromSsize_t(res);
+}
+
 static PyObject *py_has_accel(PyObject *self, PyObject *Py_UNUSED(ignored)) {
     Py_RETURN_TRUE;
 }
@@ -1374,6 +1517,10 @@ static PyMethodDef AccelMethods[] = {
     {"fast_summary", py_fast_summary, METH_VARARGS, "Fast vector summary computation in C."},
     {"fast_pareto_2d", py_fast_pareto_2d, METH_VARARGS, "Fast O(N log N) 2D Pareto frontier sweep in C."},
     {"fast_physical_lines", py_fast_physical_lines, METH_VARARGS, "Fast zero-regex physical line splitting in C."},
+    {"murmurhash3_32", py_murmurhash3_32, METH_VARARGS, "Compute 32-bit MurmurHash3 digest in C."},
+    {"fnv1a_32", py_fnv1a_32, METH_VARARGS, "Compute 32-bit FNV-1a digest in C."},
+    {"fnv1a_64", py_fnv1a_64, METH_VARARGS, "Compute 64-bit FNV-1a digest in C."},
+    {"levenshtein_distance", py_levenshtein_distance, METH_VARARGS, "Compute banded Levenshtein distance in C."},
     {"has_accel", py_has_accel, METH_NOARGS, "Return True indicating native C acceleration is active."},
     {NULL, NULL, 0, NULL}
 };

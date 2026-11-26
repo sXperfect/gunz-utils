@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -386,8 +388,33 @@ class LeakyBucket:
     def acquire(self,
         amount: float = 1.0,
         timeout: float | None = None,
+        *,
+        sleep: Callable[[float], None] | None = None,
     ) -> bool:
         """Wait until water level drops enough to add amount, or until timeout."""
+        if amount <= 0 or amount > self.capacity:
+            raise ValueError(
+                f"amount must be positive and <= capacity ({self.capacity})")
+        sleep_fn = sleep if sleep is not None else time.sleep
+        start = self._clock()
+        while True:
+            if self.try_acquire(amount):
+                return True
+            with self._lock:
+                needed = (self._water + amount) - self.capacity
+                wait_time = max(0.001, needed / self.leak_rate)
+            if timeout is not None:
+                elapsed = self._clock() - start
+                if elapsed + wait_time > timeout:
+                    sleep_fn(max(0.0, timeout - elapsed))
+                    return self.try_acquire(amount)
+            sleep_fn(wait_time)
+
+    async def async_acquire(self,
+        amount: float = 1.0,
+        timeout: float | None = None,
+    ) -> bool:
+        """Asynchronously wait until water level drops enough to add amount."""
         if amount <= 0 or amount > self.capacity:
             raise ValueError(
                 f"amount must be positive and <= capacity ({self.capacity})")
@@ -401,9 +428,9 @@ class LeakyBucket:
             if timeout is not None:
                 elapsed = self._clock() - start
                 if elapsed + wait_time > timeout:
-                    time.sleep(max(0.0, timeout - elapsed))
+                    await asyncio.sleep(max(0.0, timeout - elapsed))
                     return self.try_acquire(amount)
-            time.sleep(wait_time)
+            await asyncio.sleep(wait_time)
 
     def reset(self) -> None:
         """Empty the bucket completely."""
@@ -413,7 +440,7 @@ class LeakyBucket:
 
 
 class SlidingWindowLog:
-    """Sliding-window log rate limiter with exact millisecond precision."""
+    """Sliding-window log rate limiter with O(1) amortized deque eviction."""
 
     def __init__(self,
         max_requests: int,
@@ -436,18 +463,18 @@ class SlidingWindowLog:
         self.max_requests = max_requests
         self.window_seconds = float(window_seconds)
         self._clock = clock if clock is not None else time.monotonic
-        self._logs: dict[str, list[float]] = {}
+        self._logs: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
 
     def _cleanup(self,
         key: str,
         now: float,
-    ) -> list[float]:
+    ) -> deque[float]:
         threshold = now - self.window_seconds
-        log = self._logs.setdefault(key, [])
-        valid = [t for t in log if t > threshold]
-        self._logs[key] = valid
-        return valid
+        log = self._logs.setdefault(key, deque())
+        while log and log[0] <= threshold:
+            log.popleft()
+        return log
 
     def allow(self,
         key: str = "default",
@@ -474,6 +501,17 @@ class SlidingWindowLog:
             log = self._cleanup(key, now)
             return max(0, self.max_requests - len(log))
 
+    def retry_after(self,
+        key: str = "default",
+    ) -> float:
+        """Return seconds until at least one more request slot becomes available."""
+        now = self._clock()
+        with self._lock:
+            log = self._cleanup(key, now)
+            if len(log) < self.max_requests:
+                return 0.0
+            return max(0.0, (log[0] + self.window_seconds) - now)
+
     def reset(self,
         key: str | None = None,
     ) -> None:
@@ -483,6 +521,47 @@ class SlidingWindowLog:
                 self._logs.clear()
             else:
                 self._logs.pop(key, None)
+
+
+class TokenBucketGroup:
+    """Per-key token bucket rate limiter with bounded idle-key eviction."""
+
+    def __init__(self,
+        rate: float,
+        capacity: float,
+        *,
+        max_keys: int = 1024,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        if rate <= 0 or capacity <= 0 or max_keys < 1:
+            raise ValueError("invalid TokenBucketGroup parameters")
+        self.rate = float(rate)
+        self.capacity = float(capacity)
+        self.max_keys = max_keys
+        self._clock = clock if clock is not None else time.monotonic
+        self._buckets: dict[str, tuple[float, float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self,
+        key: str,
+        tokens: float = 1.0,
+    ) -> bool:
+        """Attempt to consume tokens for key."""
+        if tokens <= 0:
+            raise ValueError("tokens must be positive")
+        now = self._clock()
+        with self._lock:
+            if key not in self._buckets and len(self._buckets) >= self.max_keys:
+                oldest_key = min(self._buckets, key=lambda k: self._buckets[k][1])
+                del self._buckets[oldest_key]
+            bal, updated = self._buckets.get(key, (self.capacity, now))
+            elapsed = max(0.0, now - updated)
+            bal = min(self.capacity, bal + elapsed * self.rate)
+            if bal >= tokens:
+                self._buckets[key] = (bal - tokens, now)
+                return True
+            self._buckets[key] = (bal, now)
+            return False
 
 
 class BurstTokenBucket:
@@ -495,7 +574,20 @@ class BurstTokenBucket:
         *,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        if rate <= 0 or base_capacity <= 0 or peak_capacity < base_capacity:
+        if (
+            isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or not math.isfinite(float(rate))
+            or rate <= 0
+            or isinstance(base_capacity, bool)
+            or not isinstance(base_capacity, (int, float))
+            or not math.isfinite(float(base_capacity))
+            or base_capacity <= 0
+            or isinstance(peak_capacity, bool)
+            or not isinstance(peak_capacity, (int, float))
+            or not math.isfinite(float(peak_capacity))
+            or peak_capacity < base_capacity
+        ):
             raise ValueError("invalid burst token bucket parameters")
         self.rate = float(rate)
         self.base_capacity = float(base_capacity)
@@ -509,8 +601,13 @@ class BurstTokenBucket:
         tokens: float = 1.0,
     ) -> bool:
         """Attempt to consume tokens. Returns True if granted."""
-        if tokens <= 0:
-            raise ValueError("tokens must be positive")
+        if (
+            isinstance(tokens, bool)
+            or not isinstance(tokens, (int, float))
+            or not math.isfinite(float(tokens))
+            or tokens <= 0
+        ):
+            raise ValueError("tokens must be a finite positive number")
         now = self._clock()
         with self._lock:
             elapsed = max(0.0, now - self._last_refill)
@@ -529,6 +626,7 @@ def rate_limited(
     def decorator(
         func: Callable[..., Any],
     ) -> Callable[..., Any]:
+        @functools.wraps(func)
         def wrapper(
             *args: Any,
             **kwargs: Any,
@@ -558,6 +656,7 @@ def async_rate_limited(
     def decorator(
         func: Callable[..., Any],
     ) -> Callable[..., Any]:
+        @functools.wraps(func)
         async def wrapper(
             *args: Any,
             **kwargs: Any,
@@ -582,6 +681,7 @@ __all__ = [
     "RateLimitExceeded",
     "RateLimiter",
     "SlidingWindowLog",
+    "TokenBucketGroup",
     "async_rate_limited",
     "rate_limited",
 ]

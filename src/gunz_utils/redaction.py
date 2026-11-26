@@ -26,7 +26,7 @@ from ._version import __version__ as __version__
 __author__ = "Yeremia Gunawan Adhisantoso"
 __email__ = "yeremiag@gmail.com"
 __license__ = "Clear BSD"
-__all__ = ["redact", "redact_dict", "SECRET_PATTERNS"]
+__all__ = ["redact", "redact_dict", "redact_text", "SECRET_PATTERNS"]
 
 # ? Case-insensitive substring match against dict keys. A frozenset is used
 # ? so membership tests are O(1) and the collection itself is immutable
@@ -270,3 +270,35 @@ def redact_dict(
         return value
 
     return _walk(d)
+
+
+_SECRET_TEXT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?"
+            r"-----END [A-Z0-9 ]*PRIVATE KEY-----"
+        ),
+        "[REDACTED PRIVATE KEY]",
+    ),
+    (
+        re.compile(r"\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})\b"),
+        _MASK,
+    ),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _MASK),
+    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}"), r"\1" + _MASK),
+    (re.compile(r"(https?://[^:/\s]+:)[^@/\s]+(@)"), r"\1" + _MASK + r"\2"),
+)
+
+
+def redact_text(
+    text: str,
+) -> str:
+    """Redact common embedded secret tokens, PEM private keys, and URL passwords from
+    text.
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"expected str, got {type(text).__name__}")
+    out = text
+    for pattern, repl in _SECRET_TEXT_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out

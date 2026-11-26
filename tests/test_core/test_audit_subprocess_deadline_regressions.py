@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -83,10 +84,8 @@ def test_deadline_and_overflow_cleanup_with_inherited_pipe_holder(
     finally:
         #? Escaped descendants are outside helper process-group ownership.
         if pid_file.exists():
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(int(pid_file.read_text()), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 def test_bounded_capture_success_and_shared_output_cap() -> None:

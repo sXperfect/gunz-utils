@@ -11,9 +11,10 @@ import functools
 import inspect
 import math
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -74,9 +75,7 @@ async def with_timeout(
     ):
         if inspect.iscoroutine(awaitable):
             awaitable.close()
-        raise ValueError(
-            "timeout must be a finite non-negative number or None"
-        )
+        raise ValueError("timeout must be a finite non-negative number or None")
     async with asyncio.timeout(float(timeout)):
         return await awaitable
 
@@ -114,7 +113,7 @@ async def gather_with_concurrency(
                 coroutine.close()
                 raise
             tasks.append(task)
-        #? The finally block cancels and drains every task owned by this call.
+        # ? The finally block cancels and drains every task owned by this call.
         return await asyncio.gather(*tasks)  # gunz-style: ignore[GS233]
     finally:
         try:
@@ -133,9 +132,11 @@ async def async_timeout(
     seconds: float,
 ) -> AsyncIterator[None]:
     """Async context manager applying a deadline using asyncio.timeout."""
-    if isinstance(
-    seconds, bool) or not isinstance(
-        seconds, (int, float)) or seconds < 0:
+    if (
+        isinstance(seconds, bool)
+        or not isinstance(seconds, (int, float))
+        or seconds < 0
+    ):
         raise ValueError("seconds must be a non-negative number")
     async with asyncio.timeout(float(seconds)):
         yield
@@ -147,7 +148,11 @@ def async_retry(
     backoff: float = 2.0,
     exceptions: tuple[type[Exception], ...] = (Exception,),
 ) -> Callable[[Callable[..., Awaitable[T]]], Callable[..., Awaitable[T]]]:
-    """Async decorator that retries failing coroutines with exponential backoff."""
+    """Async decorator that retries failing coroutines with exponential backoff.
+
+    For jitter, predicate filtering, hooks, and timeouts, see
+    :func:`gunz_utils.retry.async_retry`.
+    """
     if retries < 0:
         raise ValueError("retries must be non-negative")
 
@@ -173,7 +178,9 @@ def async_retry(
             if last_exc is not None:
                 raise last_exc
             raise RuntimeError("unreachable retry state")
+
         return wrapper
+
     return decorator
 
 
@@ -203,7 +210,9 @@ def async_throttle(
                     last_result = await func(*args, **kwargs)
                     last_called = now
                 return last_result
+
         return wrapper
+
     return decorator
 
 
@@ -211,7 +220,7 @@ def async_debounce(
     seconds: float,
 ) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
     """Async decorator delaying coroutine execution until `seconds` elapsed since last
-    call.
+    call. Exposes `.cancel()` and `.flush()` helpers.
     """
     if seconds < 0:
         raise ValueError("seconds must be non-negative")
@@ -220,24 +229,145 @@ def async_debounce(
         func: Callable[..., Awaitable[Any]],
     ) -> Callable[..., Awaitable[Any]]:
         task: asyncio.Task[Any] | None = None
+        last_args: tuple[Any, ...] = ()
+        last_kwargs: dict[str, Any] = {}
+        has_pending = False
 
         @functools.wraps(func)
         async def wrapper(
             *args: Any,
             **kwargs: Any,
         ) -> None:
-            nonlocal task
+            nonlocal task, last_args, last_kwargs, has_pending
             if task is not None and not task.done():
                 task.cancel()
+            last_args = args
+            last_kwargs = kwargs
+            has_pending = True
 
             async def _delayed() -> None:
+                nonlocal has_pending
                 await asyncio.sleep(seconds)
-                await func(*args, **kwargs)
+                has_pending = False
+                await func(*last_args, **last_kwargs)
 
             task = asyncio.create_task(_delayed())
 
+        def cancel() -> None:
+            nonlocal has_pending
+            has_pending = False
+            if task is not None and not task.done():
+                task.cancel()
+
+        async def flush() -> Any:
+            nonlocal has_pending
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            if has_pending:
+                has_pending = False
+                return await func(*last_args, **last_kwargs)
+            return None
+
+        wrapper.cancel = cancel  # type: ignore[attr-defined]
+        wrapper.flush = flush  # type: ignore[attr-defined]
         return wrapper
+
     return decorator
+
+
+class AsyncQueueClosed(RuntimeError):
+    """Raised when reading from or writing to a closed :class:`AsyncBoundedQueue`."""
+
+
+class AsyncBoundedQueue(Generic[T]):
+    """Bounded async queue supporting 'block', 'drop_oldest', and 'drop_newest'
+    policies.
+    """
+
+    def __init__(self,
+        maxsize: int,
+        *,
+        overflow_policy: str = "block",
+    ) -> None:
+        if isinstance(maxsize, bool) or not isinstance(maxsize, int) or maxsize < 1:
+            raise ValueError("maxsize must be a positive integer")
+        if overflow_policy not in ("block", "drop_oldest", "drop_newest"):
+            raise ValueError(
+                "overflow_policy must be 'block', 'drop_oldest', or 'drop_newest'"
+            )
+        self.maxsize = maxsize
+        self.overflow_policy = overflow_policy
+        self._items: deque[T] = deque()
+        self._not_empty: asyncio.Condition | None = None
+        self._not_full: asyncio.Condition | None = None
+        self._closed = False
+        self.dropped = 0
+
+    def _conditions(self) -> tuple[asyncio.Condition, asyncio.Condition]:
+        if self._not_empty is None:
+            self._not_empty = asyncio.Condition()
+        if self._not_full is None:
+            self._not_full = asyncio.Condition()
+        return self._not_empty, self._not_full
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    @property
+    def is_closed(self) -> bool:
+        """Return True if the queue has been closed."""
+        return self._closed
+
+    async def close(self) -> None:
+        """Close the queue and wake all waiting producers and consumers."""
+        self._closed = True
+        not_empty, not_full = self._conditions()
+        async with not_empty:
+            not_empty.notify_all()
+        async with not_full:
+            not_full.notify_all()
+
+    async def put(self,
+        item: T,
+    ) -> bool:
+        """Enqueue item according to overflow_policy. Returns False if dropped."""
+        not_empty, not_full = self._conditions()
+        async with not_full:
+            if self._closed:
+                raise AsyncQueueClosed("cannot put into closed AsyncBoundedQueue")
+            if len(self._items) >= self.maxsize:
+                if self.overflow_policy == "drop_newest":
+                    self.dropped += 1
+                    return False
+                if self.overflow_policy == "drop_oldest":
+                    self._items.popleft()
+                    self.dropped += 1
+                else:
+                    while len(self._items) >= self.maxsize and not self._closed:
+                        await not_full.wait()
+                    if self._closed:
+                        raise AsyncQueueClosed(
+                            "cannot put into closed AsyncBoundedQueue"
+                        )
+            self._items.append(item)
+            async with not_empty:
+                not_empty.notify(1)
+            return True
+
+    async def get(self) -> T:
+        """Dequeue and return the oldest item."""
+        not_empty, not_full = self._conditions()
+        async with not_empty:
+            while not self._items:
+                if self._closed:
+                    raise AsyncQueueClosed("AsyncBoundedQueue is closed and empty")
+                await not_empty.wait()
+            item = self._items.popleft()
+        async with not_full:
+            not_full.notify(1)
+        return item
 
 
 async def run_in_executor(
@@ -261,13 +391,20 @@ async def async_first_completed(
         raise ValueError("at least one awaitable must be provided")
 
     tasks = [asyncio.ensure_future(a) for a in awaitables]
-    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        await cancel_and_wait(*tasks)
+        raise
 
-    for p in pending:
-        p.cancel()
+    if pending:
+        await cancel_and_wait(*pending)
 
-    #? Collect result or exception from completed task
-    first = next(iter(done))
+    ordered_done = [t for t in tasks if t in done]
+    first = ordered_done[0]
+    for other in ordered_done[1:]:
+        if not other.cancelled():
+            other.exception()
     return first.result()
 
 
@@ -277,26 +414,34 @@ class AsyncBarrier:
     def __init__(self,
         parties: int,
     ) -> None:
-        if parties < 1:
-            raise ValueError("parties must be >= 1")
+        if isinstance(parties, bool) or not isinstance(parties, int) or parties < 1:
+            raise ValueError("parties must be a positive integer")
         self.parties = parties
         self._count = 0
         self._event = asyncio.Event()
 
     async def wait(self) -> int:
         """Wait for all parties to arrive at the barrier."""
+        gen_event = self._event
         index = self._count
         self._count += 1
         if self._count == self.parties:
-            self._event.set()
+            self._count = 0
+            self._event = asyncio.Event()
+            gen_event.set()
             return index
-        await self._event.wait()
+        try:
+            await gen_event.wait()
+        except BaseException:
+            if not gen_event.is_set() and self._event is gen_event and self._count > 0:
+                self._count -= 1
+            raise
         return index
 
     def reset(self) -> None:
         """Reset barrier for another cycle."""
         self._count = 0
-        self._event.clear()
+        self._event = asyncio.Event()
 
 
 class AsyncPeriodicTask:
@@ -305,11 +450,22 @@ class AsyncPeriodicTask:
     def __init__(self,
         func: Callable[[], Awaitable[Any]],
         interval: float,
+        *,
+        on_error: Callable[[Exception], Any] | None = None,
     ) -> None:
-        if interval <= 0:
-            raise ValueError("interval must be positive")
+        if not callable(func):
+            raise TypeError("func must be callable")
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or not math.isfinite(float(interval))
+            or interval <= 0
+        ):
+            raise ValueError("interval must be a finite positive number")
         self.func = func
-        self.interval = interval
+        self.interval = float(interval)
+        self.on_error = on_error
+        self.last_error: Exception | None = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
 
@@ -325,8 +481,14 @@ class AsyncPeriodicTask:
 
         async def _loop() -> None:
             while self._running:
-                with contextlib.suppress(Exception):
+                try:
                     await self.func()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.last_error = exc
+                    if self.on_error is not None:
+                        self.on_error(exc)
                 try:
                     await asyncio.sleep(self.interval)
                 except asyncio.CancelledError:
@@ -340,10 +502,20 @@ class AsyncPeriodicTask:
         if self._task is not None and not self._task.done():
             self._task.cancel()
 
+    async def stop_and_wait(self) -> None:
+        """Stop the periodic task and await its clean cancellation."""
+        self._running = False
+        if self._task is not None:
+            task = self._task
+            self._task = None
+            await cancel_and_wait(task)
+
 
 __all__ = [
     "AsyncBarrier",
+    "AsyncBoundedQueue",
     "AsyncPeriodicTask",
+    "AsyncQueueClosed",
     "async_debounce",
     "async_first_completed",
     "async_retry",

@@ -1,4 +1,5 @@
-"""General graph algorithms: Dijkstra, Tarjan's SCC, Kruskal's MST, and graph analysis.
+"""General graph algorithms: Dijkstra, Tarjan's SCC, Kruskal's MST, and graph
+analysis.
 """
 
 # =============================================================================
@@ -8,8 +9,9 @@
 from __future__ import annotations
 
 import heapq
+import math
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TypeVar
 
 T = TypeVar("T")
@@ -80,9 +82,16 @@ def dijkstra(
             break
 
         for v, weight in graph.get(u, {}).items():
-            if weight < 0:
-                raise ValueError("dijkstra cannot handle negative edge weights")
-            new_dist = curr_dist + weight
+            if (
+                isinstance(weight, bool)
+                or not isinstance(weight, (int, float))
+                or not math.isfinite(float(weight))
+                or weight < 0
+            ):
+                raise ValueError(
+                    "dijkstra edge weights must be finite non-negative numbers"
+                )
+            new_dist = curr_dist + float(weight)
             if new_dist < distances.get(v, float("inf")):
                 distances[v] = new_dist
                 predecessors[v] = u
@@ -115,7 +124,7 @@ def strongly_connected_components(
     on_stack: set[T] = set()
     sccs: list[set[T]] = []
 
-    #? Ensure all nodes exist in adjacency list
+    # ? Ensure all nodes exist in adjacency list
     adj: dict[T, list[T]] = {k: list(v) for k, v in graph.items()}
     for neighbors in list(adj.values()):
         for n in neighbors:
@@ -184,7 +193,7 @@ def find_connected_components(
     graph: Mapping[T, Iterable[T]],
 ) -> list[set[T]]:
     """Find connected components in an undirected graph."""
-    #? Undirected adjacency
+    # ? Undirected adjacency
     undirected: dict[T, set[T]] = {k: set(v) for k, v in graph.items()}
     for u, neighbors in list(undirected.items()):
         for v in neighbors:
@@ -263,11 +272,21 @@ def minimum_spanning_tree(
 
 def graph_diameter(
     graph: Mapping[T, Mapping[T, float]],
+    *,
+    connected_only: bool = False,
 ) -> float:
     """Compute the diameter (longest shortest-path distance) of a weighted graph."""
+    all_nodes: set[T] = set(graph.keys())
+    for nbrs in graph.values():
+        all_nodes.update(nbrs.keys())
+    if not all_nodes:
+        return 0.0
+
     max_dist = 0.0
-    for start in graph:
+    for start in all_nodes:
         dists, _ = dijkstra(graph, start)
+        if connected_only and len(dists) < len(all_nodes):
+            return math.inf
         for d in dists.values():
             if d > max_dist:
                 max_dist = d
@@ -299,7 +318,8 @@ def has_cycle_undirected(
 def eulerian_path(
     graph: Mapping[T, Sequence[T]],
 ) -> list[T] | None:
-    """Find an Eulerian path visiting every edge exactly once (Hierholzer's algorithm).
+    """Find an Eulerian path visiting every edge exactly once (Hierholzer's
+    algorithm).
     """
     adj: dict[T, list[T]] = {k: list(v) for k, v in graph.items()}
     in_deg: dict[T, int] = {k: 0 for k in adj}
@@ -340,13 +360,145 @@ def eulerian_path(
     return path
 
 
+def astar_search(
+    graph: Mapping[T, Mapping[T, float]],
+    start: T,
+    goal: T,
+    heuristic: Callable[[T, T], float] | None = None,
+) -> tuple[list[T], float]:
+    """Compute shortest path from start to goal using A* with optional admissible
+    heuristic."""
+    h_fn = heuristic if heuristic is not None else (lambda _u, _v: 0.0)
+    g_score: dict[T, float] = {start: 0.0}
+    came_from: dict[T, T | None] = {start: None}
+    pq: list[tuple[float, int, T]] = [(float(h_fn(start, goal)), 0, start)]
+    seq = 0
+    closed: set[T] = set()
+
+    while pq:
+        _, _, curr = heapq.heappop(pq)
+        if curr == goal:
+            path: list[T] = []
+            node: T | None = goal
+            while node is not None:
+                path.append(node)
+                node = came_from[node]
+            path.reverse()
+            return path, g_score[goal]
+        if curr in closed:
+            continue
+        closed.add(curr)
+
+        for nbr, weight in graph.get(curr, {}).items():
+            if (
+                isinstance(weight, bool)
+                or not isinstance(weight, (int, float))
+                or not math.isfinite(float(weight))
+                or weight < 0
+            ):
+                raise ValueError(
+                    "astar_search edge weights must be finite non-negative numbers"
+                )
+            tentative_g = g_score[curr] + float(weight)
+            if tentative_g < g_score.get(nbr, float("inf")):
+                came_from[nbr] = curr
+                g_score[nbr] = tentative_g
+                h_val = float(h_fn(nbr, goal))
+                seq += 1
+                heapq.heappush(pq, (tentative_g + h_val, seq, nbr))
+
+    return [], float("inf")
+
+
+def bellman_ford(
+    graph: Mapping[T, Mapping[T, float]],
+    start: T,
+) -> tuple[dict[T, float], dict[T, T | None]]:
+    """Compute shortest distances from start allowing negative weights; detects negative
+    cycles."""
+    nodes: set[T] = set(graph.keys())
+    for nbrs in graph.values():
+        nodes.update(nbrs.keys())
+    nodes.add(start)
+
+    dist: dict[T, float] = {n: float("inf") for n in nodes}
+    pred: dict[T, T | None] = {n: None for n in nodes}
+    dist[start] = 0.0
+
+    edges: list[tuple[T, T, float]] = []
+    for u, nbrs in graph.items():
+        for v, w in nbrs.items():
+            if (
+                isinstance(w, bool)
+                or not isinstance(w, (int, float))
+                or not math.isfinite(float(w))
+            ):
+                raise ValueError("edge weights must be finite numbers")
+            edges.append((u, v, float(w)))
+
+    for _ in range(len(nodes) - 1):
+        updated = False
+        for u, v, w in edges:
+            if dist[u] < float("inf") and dist[u] + w < dist[v]:
+                dist[v] = dist[u] + w
+                pred[v] = u
+                updated = True
+        if not updated:
+            break
+
+    for u, v, w in edges:
+        if dist[u] < float("inf") and dist[u] + w < dist[v]:
+            raise ValueError("graph contains a negative-weight cycle")
+
+    return {k: d for k, d in dist.items() if d < float("inf")}, pred
+
+
+def floyd_warshall(
+    graph: Mapping[T, Mapping[T, float]],
+) -> dict[T, dict[T, float]]:
+    """Compute all-pairs shortest path distances."""
+    nodes_set: set[T] = set(graph.keys())
+    for nbrs in graph.values():
+        nodes_set.update(nbrs.keys())
+    nodes = list(nodes_set)
+    dist: dict[T, dict[T, float]] = {
+        u: {v: (0.0 if u == v else float("inf")) for v in nodes} for u in nodes
+    }
+    for u, nbrs in graph.items():
+        for v, w in nbrs.items():
+            if (
+                isinstance(w, bool)
+                or not isinstance(w, (int, float))
+                or not math.isfinite(float(w))
+            ):
+                raise ValueError("edge weights must be finite numbers")
+            if float(w) < dist[u][v]:
+                dist[u][v] = float(w)
+
+    for k in nodes:
+        dist_k = dist[k]
+        for i in nodes:
+            dik = dist[i][k]
+            if dik == float("inf"):
+                continue
+            dist_i = dist[i]
+            for j in nodes:
+                cand = dik + dist_k[j]
+                if cand < dist_i[j]:
+                    dist_i[j] = cand
+    return dist
+
+
 __all__ = [
     "all_pairs_reachability",
+    "astar_search",
+    "bellman_ford",
     "breadth_first_search",
     "depth_first_search",
     "dijkstra",
     "eulerian_path",
     "find_connected_components",
+    "floyd_warshall",
     "graph_diameter",
     "has_cycle_undirected",
     "is_bipartite",

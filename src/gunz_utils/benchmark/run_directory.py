@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -110,11 +111,9 @@ def _copy_regular_source(
     try:
         first = artifacts_dir / source.name
         if first.exists() and not first.is_symlink():
-            try:
+            with contextlib.suppress(OSError):
                 if os.path.samefile(source, first):
                     return first, False
-            except OSError:
-                pass
 
         suffix = 0
         while True:

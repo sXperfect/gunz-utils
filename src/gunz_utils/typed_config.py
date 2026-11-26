@@ -14,6 +14,7 @@ from typing import Any, Generic, TypeVar
 # LOCAL APPLICATION IMPORTS
 # =============================================================================
 from .dict_utils import deep_get, deep_merge
+from .parsing import parse_bool as _canonical_parse_bool
 
 T = TypeVar("T")
 
@@ -127,24 +128,10 @@ class LayeredConfig:
 def parse_bool(
     value: str,
 ) -> bool:
-    """parse_bool() function.
-
-    Parameters
-    ----------
-    value : str
-        value parameter.
-
-    Returns
-    -------
-    bool
-        The result of the operation.
-    """
-    normalized = value.strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    raise ValueError(f"invalid boolean: {value!r}")
+    """Parse a boolean configuration string using the canonical boolean parser."""
+    if not isinstance(value, str):
+        raise TypeError(f"expected str, got {type(value).__name__}")
+    return _canonical_parse_bool(value)
 
 
 def convert(

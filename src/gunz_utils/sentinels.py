@@ -19,8 +19,8 @@ __license__ = "Clear BSD"
 # =============================================================================
 # STANDARD LIBRARY IMPORTS
 # =============================================================================
-from collections.abc import Callable
-from typing import TypeVar, cast
+from collections.abc import Callable, Mapping
+from typing import Any, TypeVar, cast
 
 T = TypeVar("T")
 
@@ -134,10 +134,39 @@ def default_factory(
     return factory() if value is UNSET else cast(T, value)
 
 
+def omit_unset(
+    mapping: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return a shallow copy of ``mapping`` excluding entries whose value is ``UNSET``.
+
+    Explicit ``None`` values are preserved so callers can distinguish
+    "not supplied" from "explicitly disabled".
+    """
+    return {key: val for key, val in mapping.items() if val is not UNSET}
+
+
+def merge_non_unset(
+    base: Mapping[str, Any],
+    override: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Overlay non-``UNSET`` keys from ``override`` onto ``base``.
+
+    Explicit ``None`` values in ``override`` overwrite ``base`` entries,
+    whereas ``UNSET`` entries leave ``base`` untouched.
+    """
+    merged = dict(base)
+    for key, val in override.items():
+        if val is not UNSET:
+            merged[key] = val
+    return merged
+
+
 __all__ = [
     "UNSET",
     "UnsetType",
     "default",
     "default_factory",
     "is_unset",
+    "merge_non_unset",
+    "omit_unset",
 ]

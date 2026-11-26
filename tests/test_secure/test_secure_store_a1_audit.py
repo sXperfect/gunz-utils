@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import sqlite3
 from pathlib import Path
 from unittest.mock import patch
@@ -434,10 +435,8 @@ def test_failed_commit_does_not_poison_subsequent_writes(
             #? Transaction must not remain poisoned/open
             assert not store._conn.in_transaction
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 reader.execute("ROLLBACK")
-            except Exception:
-                pass
             reader.close()
 
         #? Subsequent write must succeed and persist

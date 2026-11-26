@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import select
 import signal
@@ -266,10 +267,8 @@ def test_failed_observation_kills_live_descendant(
         assert stdout.read(1) == b""
     finally:
         for process in launched:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             process.wait(timeout=3.0)
             if process.stdout is not None:
                 process.stdout.close()

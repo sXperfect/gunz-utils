@@ -292,6 +292,44 @@ class BaseStrEnum(enum.StrEnum):
         """
         return cls.values()
 
+    @classmethod
+    def parse(cls,
+        value: object,
+        *,
+        label: str | None = None,
+        exc_type: type[Exception] = ValueError,
+    ) -> Self:
+        """Parse ``value`` into a member, raising ``exc_type`` with valid choices.
+
+        Parameters
+        ----------
+        value : object
+            Enum member or string value to normalize and parse.
+        label : str | None, default None
+            Optional setting/parameter name for clearer error messages.
+        exc_type : type[Exception], default ValueError
+            Exception class raised when ``value`` is invalid.
+
+        Returns
+        -------
+        Self
+            The resolved enum member.
+        """
+        candidate: object = value.strip() if isinstance(value, str) else value
+        resolved = cls.get_or_none(candidate)
+        if resolved is not None:
+            return resolved
+        allowed = ", ".join(repr(item) for item in cls.values())
+        prefix = f"{label} " if label else f"{cls.__name__} "
+        raise exc_type(f"{prefix}must be one of {allowed}; got {value!r}")
+
+    @classmethod
+    def coerce(cls,
+        value: object,
+    ) -> Self:
+        """Coerce an existing member or string into a ``cls`` member."""
+        return cls.parse(value)
+
 
 # ? Default security limit on input string length. Subclasses may override
 # ? this class attribute (e.g. for long-context models that need larger

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import gc
 import os
@@ -145,10 +146,8 @@ def test_repeated_caller_cancellation_does_not_interrupt_fd_cleanup(
                 await asyncio.wait_for(
                     asyncio.gather(consumer, return_exceptions=True), 1
                 )
-            try:
+            with contextlib.suppress(OSError):
                 os.close(descriptor)
-            except OSError:
-                pass
 
     asyncio.run(scenario())
 
@@ -523,9 +522,7 @@ def test_unordered_explicit_close_retains_new_cancellation_after_cleanup(
                     asyncio.gather(closer, return_exceptions=True), 1
                 )
             await stream.aclose()
-            try:
+            with contextlib.suppress(OSError):
                 os.close(descriptor)
-            except OSError:
-                pass
 
     asyncio.run(scenario())

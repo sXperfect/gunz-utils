@@ -8,7 +8,9 @@ history.
 
 from __future__ import annotations
 
+import inspect
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -53,14 +55,29 @@ class StateMachine:
 
     def __init__(self,
         initial_state: str,
+        *,
+        error_state: str | None = None,
+        max_history: int | None = 1024,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if not isinstance(initial_state, str) or not initial_state:
             raise ValueError("initial_state must be a non-empty string")
+        if max_history is not None and (
+            isinstance(max_history, bool)
+            or not isinstance(max_history, int)
+            or max_history < 1
+        ):
+            raise ValueError("max_history must be a positive integer or None")
         self._initial_state = initial_state
         self._current_state = initial_state
+        self._error_state = error_state
+        self._clock = clock if clock is not None else time.time
+        self._in_transition = False
         self._states: dict[str, State] = {initial_state: State(initial_state)}
+        if error_state is not None:
+            self._states[error_state] = State(error_state)
         self._transitions: list[Transition] = []
-        self._history: list[TransitionRecord] = []
+        self._history: deque[TransitionRecord] = deque(maxlen=max_history)
 
     @property
     def current_state(self) -> str:
@@ -119,6 +136,11 @@ class StateMachine:
         )
         return self
 
+    def _matches_source(self,
+        t: Transition,
+    ) -> bool:
+        return "*" in t.source or self._current_state in t.source
+
     def can_trigger(self,
         trigger: str,
         *args: Any,
@@ -126,7 +148,7 @@ class StateMachine:
     ) -> bool:
         """Check if trigger can be executed from current state with given arguments."""
         for t in self._transitions:
-            if t.trigger == trigger and self._current_state in t.source:
+            if t.trigger == trigger and self._matches_source(t):
                 if t.guard is None or t.guard(*args, **kwargs):
                     return True
         return False
@@ -137,9 +159,11 @@ class StateMachine:
         **kwargs: Any,
     ) -> bool:
         """Execute a state transition. Raises InvalidTransitionError if unauthorized."""
+        if self._in_transition:
+            raise InvalidTransitionError("re-entrant transition is not permitted")
         matching_transition: Transition | None = None
         for t in self._transitions:
-            if t.trigger == trigger and self._current_state in t.source:
+            if t.trigger == trigger and self._matches_source(t):
                 if t.guard is None or t.guard(*args, **kwargs):
                     matching_transition = t
                     break
@@ -151,32 +175,107 @@ class StateMachine:
 
         source_state_obj = self._states[self._current_state]
         target_state_obj = self._states[matching_transition.target]
-
-        # 1. Execute on_exit of old state
-        if source_state_obj.on_exit is not None:
-            source_state_obj.on_exit(*args, **kwargs)
-
-        # 2. Execute transition action
-        if matching_transition.action is not None:
-            matching_transition.action(*args, **kwargs)
-
-        # 3. Update state
         old_state = self._current_state
-        self._current_state = matching_transition.target
-        self._history.append(
-            TransitionRecord(
-                trigger=trigger,
-                source=old_state,
-                target=self._current_state,
-                timestamp=time.time(),
-            )
-        )
 
-        # 4. Execute on_enter of new state
-        if target_state_obj.on_enter is not None:
-            target_state_obj.on_enter(*args, **kwargs)
+        self._in_transition = True
+        try:
+            if source_state_obj.on_exit is not None:
+                source_state_obj.on_exit(*args, **kwargs)
+            if matching_transition.action is not None:
+                matching_transition.action(*args, **kwargs)
+
+            self._current_state = matching_transition.target
+            self._history.append(
+                TransitionRecord(
+                    trigger=trigger,
+                    source=old_state,
+                    target=self._current_state,
+                    timestamp=self._clock(),
+                )
+            )
+
+            if target_state_obj.on_enter is not None:
+                target_state_obj.on_enter(*args, **kwargs)
+        except Exception:
+            if self._error_state is not None:
+                self._current_state = self._error_state
+            else:
+                self._current_state = old_state
+            raise
+        finally:
+            self._in_transition = False
 
         return True
+
+    async def trigger_async(self,
+        trigger: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> bool:
+        """Execute a state transition supporting both sync and async hooks/guards."""
+        if self._in_transition:
+            raise InvalidTransitionError("re-entrant transition is not permitted")
+
+        async def _call(
+            fn: Callable[..., Any],
+        ) -> Any:
+            res = fn(*args, **kwargs)
+            if inspect.isawaitable(res):
+                return await res
+            return res
+
+        matching_transition: Transition | None = None
+        for t in self._transitions:
+            if t.trigger == trigger and self._matches_source(t):
+                if t.guard is None or bool(await _call(t.guard)):
+                    matching_transition = t
+                    break
+
+        if matching_transition is None:
+            raise InvalidTransitionError(
+                f"cannot trigger {trigger!r} from current state {self._current_state!r}"
+            )
+
+        source_state_obj = self._states[self._current_state]
+        target_state_obj = self._states[matching_transition.target]
+        old_state = self._current_state
+
+        self._in_transition = True
+        try:
+            if source_state_obj.on_exit is not None:
+                await _call(source_state_obj.on_exit)
+            if matching_transition.action is not None:
+                await _call(matching_transition.action)
+
+            self._current_state = matching_transition.target
+            self._history.append(
+                TransitionRecord(
+                    trigger=trigger,
+                    source=old_state,
+                    target=self._current_state,
+                    timestamp=self._clock(),
+                )
+            )
+
+            if target_state_obj.on_enter is not None:
+                await _call(target_state_obj.on_enter)
+        except Exception:
+            self._current_state = (
+                self._error_state if self._error_state is not None else old_state
+            )
+            raise
+        finally:
+            self._in_transition = False
+
+        return True
+
+    def to_mermaid(self) -> str:
+        """Render the state machine transitions as a Mermaid stateDiagram-v2."""
+        lines = ["stateDiagram-v2", f"    [*] --> {self._initial_state}"]
+        for t in self._transitions:
+            for src in t.source:
+                lines.append(f"    {src} --> {t.target}: {t.trigger}")
+        return "\n".join(lines)
 
     def reset(self,
         state: str | None = None,
@@ -189,7 +288,11 @@ class StateMachine:
         self._history.clear()
 
 
+AsyncStateMachine = StateMachine
+
+
 __all__ = [
+    "AsyncStateMachine",
     "InvalidTransitionError",
     "State",
     "StateMachine",

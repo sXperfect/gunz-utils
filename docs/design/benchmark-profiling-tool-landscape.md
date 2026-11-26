@@ -1,6 +1,15 @@
 # Benchmarking and Profiling Tool Landscape
 
-## Purpose
+## Ownership Update (November 24, 2026)
+
+Performance collection, profiling, benchmark execution and reports now belong to
+`gunz-bench`, as specified in its `docs/design/gunz-utils-subsystem-transfer.md`
+and the deprecation notice in `gunz_utils.benchmark`. The design below is kept
+as historical context; references to implementing these features in gunz-utils
+do not authorize new implementations there. gunz-utils remains the low-level
+utility dependency and must not depend back on gunz-bench.
+
+## Historical Purpose
 
 `gunz-utils` is the common orchestration, normalization, provenance, reporting,
 and regression layer for performance engineering across Gunz repositories. It

@@ -4,6 +4,7 @@ Provides three reusable formatters that are stable enough to appear in
 log lines, CLI output, and status messages without each consumer
 hand-rolling its own convention.
 """
+
 from __future__ import annotations
 
 __author__ = "Yeremia Gunawan Adhisantoso"
@@ -24,8 +25,8 @@ from typing import Any, Literal
 # =============================================================================
 # LOCAL APPLICATION IMPORTS
 # =============================================================================
-#? Re-export the package version through this module's namespace for
-#? backwards-compatible module-level access.
+# ? Re-export the package version through this module's namespace for
+# ? backwards-compatible module-level access.
 from ._version import __version__ as __version__
 
 __all__ = [
@@ -115,9 +116,9 @@ def _finite_float(
 
 
 def format_bytes(
-    #? --- Input ---
+    # ? --- Input ---
     n: float,
-    #? --- Output options ---
+    # ? --- Output options ---
     *,
     precision: int = 1,
     binary: bool = False,
@@ -156,8 +157,8 @@ def format_bytes(
     >>> format_bytes(1024, binary=True)
     '1.0 KiB'
     """
-    #? Negative values are formatted by recursing on the magnitude and
-    #? prefixing a minus sign, which keeps the scaling logic single-path.
+    # ? Negative values are formatted by recursing on the magnitude and
+    # ? prefixing a minus sign, which keeps the scaling logic single-path.
     if not isinstance(binary, bool):
         raise TypeError("binary must be bool")
     precision = _validated_precision(precision)
@@ -165,8 +166,8 @@ def format_bytes(
     if n < 0:
         return f"-{format_bytes(-n, precision=precision, binary=binary)}"
     base = 1024 if binary else 1000
-    #? SI units are uppercase (KB, MB); IEC units use the canonical KiB/MiB
-    #? suffix spelling to disambiguate powers of 2 from powers of 10.
+    # ? SI units are uppercase (KB, MB); IEC units use the canonical KiB/MiB
+    # ? suffix spelling to disambiguate powers of 2 from powers of 10.
     suffixes = (
         ["B", "KiB", "MiB", "GiB", "TiB"] if binary else ["B", "KB", "MB", "GB", "TB"]
     )
@@ -221,8 +222,8 @@ def format_duration(
     seconds = _finite_float(seconds, name="seconds")
     if seconds < 0:
         return f"-{format_duration(-seconds, precision=precision)}"
-    #? Sub-second values are reported as whole milliseconds to avoid
-    #? log lines like "0.0001s" that bury the signal in noise.
+    # ? Sub-second values are reported as whole milliseconds to avoid
+    # ? log lines like "0.0001s" that bury the signal in noise.
     if seconds < 1:
         ms = int(seconds * 1000)
         if ms < 1000:
@@ -233,9 +234,9 @@ def format_duration(
         if float(formatted) < 60:
             return f"{formatted}s"
         seconds = 60.0
-    #? Composite segments (minutes and above) drop sub-second precision
-    #? via int(): a 90.4s call becomes "1m 30s", which reads better than
-    #? "1m 30.4s" in scrollback.
+    # ? Composite segments (minutes and above) drop sub-second precision
+    # ? via int(): a 90.4s call becomes "1m 30s", which reads better than
+    # ? "1m 30.4s" in scrollback.
     minutes, s = divmod(int(seconds), 60)
     if minutes < 60:
         return f"{minutes}m {s}s"
@@ -600,7 +601,7 @@ def format_table(
         if len(align_list) != num_cols:
             raise ValueError(
                 f"alignments length ({len(align_list)}) "
-                    f"must match column count ({num_cols})"
+                f"must match column count ({num_cols})"
             )
         for a in align_list:
             if a not in {"left", "right", "center"}:
@@ -618,25 +619,21 @@ def format_table(
         if len(row_cells) != num_cols:
             raise ValueError(
                 f"row length ({len(row_cells)}) does "
-                    f"not match column count ({num_cols})"
+                f"not match column count ({num_cols})"
             )
         formatted_rows.append(row_cells)
 
-    col_widths = [len(h) for h in header_list]
+    col_widths = [visible_width(h) for h in header_list]
     for r in formatted_rows:
         for idx, cell in enumerate(r):
-            col_widths[idx] = max(col_widths[idx], len(cell))
+            col_widths[idx] = max(col_widths[idx], visible_width(cell))
 
     def _pad(
         cell: str,
         width: int,
         align: str,
     ) -> str:
-        if align == "right":
-            return cell.rjust(width)
-        if align == "center":
-            return cell.center(width)
-        return cell.ljust(width)
+        return pad_string(cell, width, align=align)  # type: ignore[arg-type]
 
     header_line = (
         "| "
@@ -652,9 +649,7 @@ def format_table(
         if a == "right":
             sep_parts.append("-" * max(1, w - 1) + ":")
         elif a == "center":
-            sep_parts.append(
-                ":" + "-" * max(1, w - 2) + ":" if w >= 2 else ":-:"
-            )
+            sep_parts.append(":" + "-" * max(1, w - 2) + ":" if w >= 2 else ":-:")
         else:
             sep_parts.append("-" * max(1, w))
     sep_line = "| " + " | ".join(sep_parts) + " |"
@@ -662,8 +657,7 @@ def format_table(
     row_lines = [
         "| "
         + " | ".join(
-            _pad(c, w, a)
-            for c, w, a in zip(row, col_widths, align_list, strict=True)
+            _pad(c, w, a) for c, w, a in zip(row, col_widths, align_list, strict=True)
         )
         + " |"
         for row in formatted_rows
@@ -698,19 +692,22 @@ def strip_ansi_codes(
 def visible_width(
     text: str,
 ) -> int:
-    """Calculate the visible printable width of a string ignoring ANSI escape sequences.
+    """Calculate the visible terminal column width ignoring ANSI escape sequences."""
+    import unicodedata
 
-    Parameters
-    ----------
-    text : str
-        Input string.
-
-    Returns
-    -------
-    int
-        Character width when displayed in a terminal.
-    """
-    return len(strip_ansi_codes(text))
+    cleaned = strip_ansi_codes(text)
+    total = 0
+    for ch in cleaned:
+        if unicodedata.category(ch).startswith("M") or ch in (
+            "\u200b",
+            "\u200c",
+            "\u200d",
+            "\ufeff",
+        ):
+            continue
+        eaw = unicodedata.east_asian_width(ch)
+        total += 2 if eaw in ("W", "F") else 1
+    return total
 
 
 def pad_string(
@@ -885,44 +882,59 @@ def format_hex_dump(
     data: bytes | bytearray | memoryview,
     *,
     bytes_per_line: int = 16,
+    base_offset: int = 0,
+    group_size: int = 1,
+    max_bytes: int | None = None,
 ) -> str:
-    """Format binary data as a canonical hex dump with offset, hex bytes, and ASCII.
-
-    Parameters
-    ----------
-    data : bytes | bytearray | memoryview
-        Binary buffer.
-    bytes_per_line : int, default=16
-        Number of bytes displayed per line.
-
-    Returns
-    -------
-    str
-        Formatted hex dump text.
-    """
+    """Format binary data as a canonical hex dump with offset, hex bytes, and ASCII."""
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError("data must be bytes-like")
-    if isinstance(
-    bytes_per_line,
-    bool) or not isinstance(
-        bytes_per_line,
-         int) or bytes_per_line < 1:
+    if (
+        isinstance(bytes_per_line, bool)
+        or not isinstance(bytes_per_line, int)
+        or bytes_per_line < 1
+    ):
         raise ValueError("bytes_per_line must be a positive integer")
+    if (
+        isinstance(base_offset, bool)
+        or not isinstance(base_offset, int)
+        or base_offset < 0
+    ):
+        raise ValueError("base_offset must be a non-negative integer")
+    if (
+        isinstance(group_size, bool)
+        or not isinstance(group_size, int)
+        or group_size < 1
+    ):
+        raise ValueError("group_size must be a positive integer")
+    if max_bytes is not None and (
+        isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0
+    ):
+        raise ValueError("max_bytes must be a non-negative integer or None")
 
-    raw = bytes(data)
+    raw = bytes(data[:max_bytes] if max_bytes is not None else data)
     if not raw:
         return ""
+
+    def _format_hex_cols(
+        chunk: bytes,
+    ) -> str:
+        groups = [
+            "".join(f"{b:02x}" for b in chunk[i : i + group_size])
+            for i in range(0, len(chunk), group_size)
+        ]
+        return " ".join(groups)
+
+    full_groups = (bytes_per_line + group_size - 1) // group_size
+    expected_hex_len = bytes_per_line * 2 + max(0, full_groups - 1)
 
     lines = []
     for offset in range(0, len(raw), bytes_per_line):
         chunk = raw[offset : offset + bytes_per_line]
-        hex_parts = [f"{b:02x}" for b in chunk]
-        hex_str = " ".join(hex_parts)
-        expected_hex_len = bytes_per_line * 3 - 1
-        hex_str = hex_str.ljust(expected_hex_len)
+        hex_str = _format_hex_cols(chunk).ljust(expected_hex_len)
         ascii_parts = [chr(b) if 0x20 <= b <= 0x7E else "." for b in chunk]
         ascii_str = "".join(ascii_parts)
-        lines.append(f"{offset:08x}  {hex_str}  |{ascii_str}|")
+        lines.append(f"{base_offset + offset:08x}  {hex_str}  |{ascii_str}|")
     return "\n".join(lines)
 
 
@@ -945,9 +957,7 @@ def quote_if_needed(
         raise TypeError("text must be a str")
     if not text:
         return '""'
-    if any(c in text for c in ' \t\n\r"\'=;,|'):
+    if any(c in text for c in " \t\n\r\"'=;,|"):
         escaped = text.replace('"', '\\"')
         return f'"{escaped}"'
     return text
-
-

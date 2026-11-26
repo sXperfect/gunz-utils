@@ -26,9 +26,19 @@ digest = content_hash(encoded)
 
 ```python
 from gunz_utils import redact_dict, safe_path_join
+from gunz_utils.redaction import redact_text
 
 path = safe_path_join("/srv/data", "reports", "latest.json")
 safe_log = redact_dict({"user": "alice", "password": "secret"})
+safe_line = redact_text("Authorization: Bearer top-secret-token")
+```
+
+## Streaming, resilience, and data structures
+
+```python
+from gunz_utils.cache import WeightedLRUCache
+from gunz_utils.intervals import IntervalTree
+from gunz_utils.streaming import stream_batch, stream_merge_sorted
 ```
 
 ## Concurrency and retries

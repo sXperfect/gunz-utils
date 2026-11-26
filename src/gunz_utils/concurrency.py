@@ -15,12 +15,14 @@ import os
 from _pickle import PicklingError
 from collections.abc import (
     AsyncIterator,
+    Awaitable,
     Callable,
     Coroutine,
     Iterable,
     Iterator,
     Sequence,
 )
+from dataclasses import dataclass
 from itertools import chain
 from multiprocessing.reduction import ForkingPickler
 from typing import Any, Literal, TypeVar, overload
@@ -744,8 +746,58 @@ class AsyncWorkerPool:
         await self.close()
 
 
+@dataclass(slots=True)
+class PoolMetrics:
+    """Live counters for BoundedWorkerPool."""
+
+    active: int = 0
+    queued: int = 0
+    completed: int = 0
+    failed: int = 0
+
+
+class BoundedWorkerPool(AsyncWorkerPool):
+    """AsyncWorkerPool extended with live active/queued/completed/failed metrics."""
+
+    def __init__(self,
+        max_concurrency: int,
+    ) -> None:
+        super().__init__(max_concurrency)
+        self.metrics = PoolMetrics()
+
+    def submit(self,
+        coro_fn: Callable[..., Awaitable[T]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> asyncio.Task[T]:
+        if self._closed:
+            raise RuntimeError("worker pool is closed")
+        self.metrics.queued += 1
+
+        async def _tracked() -> T:
+            async with self._semaphore:
+                self.metrics.queued -= 1
+                self.metrics.active += 1
+                try:
+                    res = await coro_fn(*args, **kwargs)
+                    self.metrics.completed += 1
+                    return res
+                except BaseException:
+                    self.metrics.failed += 1
+                    raise
+                finally:
+                    self.metrics.active -= 1
+
+        task = asyncio.create_task(_tracked())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+
 __all__ = [
     "AsyncWorkerPool",
+    "BoundedWorkerPool",
+    "PoolMetrics",
     "as_completed_limited",
     "gather_limited",
     "map_concurrent",

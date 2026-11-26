@@ -234,9 +234,7 @@ class _TTLCache(Generic[P, T]):
             The result of the operation.
         """
         with self._lock:
-            return CacheInfo(
-                self._hits, self._misses, len(self._cache), self._maxsize
-            )
+            return CacheInfo(self._hits, self._misses, len(self._cache), self._maxsize)
 
 
 def ttl_cache(
@@ -433,8 +431,8 @@ class _AsyncTTLCache(Generic[P, T]):
             self._cache.clear()
             self._hits = 0
             self._misses = 0
-            #? Detach old producers without cancelling callers already awaiting
-            #? them. A subsequent lookup starts a fresh generation.
+            # ? Detach old producers without cancelling callers already awaiting
+            # ? them. A subsequent lookup starts a fresh generation.
             self._in_flight.clear()
 
     async def cache_invalidate(self,
@@ -463,9 +461,7 @@ class _AsyncTTLCache(Generic[P, T]):
         CacheInfo
             The result of the operation.
         """
-        return CacheInfo(
-            self._hits, self._misses, len(self._cache), self._maxsize
-        )
+        return CacheInfo(self._hits, self._misses, len(self._cache), self._maxsize)
 
 
 def async_ttl_cache(
@@ -473,9 +469,7 @@ def async_ttl_cache(
     ttl: float,
     maxsize: int = 128,
     clock: Callable[[], float] | None = None,
-) -> Callable[
-    [Callable[P, Coroutine[Any, Any, T]]], _AsyncTTLCache[P, T]
-]:
+) -> Callable[[Callable[P, Coroutine[Any, Any, T]]], _AsyncTTLCache[P, T]]:
     """Cache async results and coalesce concurrent misses for each key.
 
     Concurrent calls with pending producers must share one event loop. Cancelling
@@ -577,6 +571,7 @@ class SingleFlight:
         async with self._lock:
             task = self._tasks.get(key)
             if task is None:
+
                 async def _worker() -> T:
                     """_worker() function.
 
@@ -653,26 +648,74 @@ class FIFOCache(Generic[T]):
 
     def __init__(self,
         capacity: int,
+        *,
+        on_evict: Callable[[Any, T], Any] | None = None,
     ) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
             raise ValueError("capacity must be an integer >= 1")
         self.capacity = capacity
+        self._on_evict = on_evict
         self._cache: OrderedDict[Any, T] = OrderedDict()
         self.metrics = CacheMetrics()
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
-        return len(self._cache)
+        with self._lock:
+            return len(self._cache)
 
     def __contains__(self,
         key: Any,
     ) -> bool:
-        return key in self._cache
+        with self._lock:
+            return key in self._cache
 
     def clear(self) -> None:
         with self._lock:
             self._cache.clear()
             self.metrics.reset()
+
+    def peek(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Return value without updating hit/miss metrics."""
+        with self._lock:
+            return self._cache.get(key, default)
+
+    def delete(self,
+        key: Any,
+    ) -> bool:
+        """Remove key from cache if present. Returns True if removed."""
+        with self._lock:
+            if key in self._cache:
+                del self._cache[key]
+                return True
+            return False
+
+    def pop(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Remove and return value for key, or default if absent."""
+        with self._lock:
+            return self._cache.pop(key, default)
+
+    def items(self) -> list[tuple[Any, T]]:
+        """Return a snapshot list of (key, value) pairs."""
+        with self._lock:
+            return list(self._cache.items())
+
+    def get_or_set(self,
+        key: Any,
+        factory: Callable[[], T],
+    ) -> T:
+        """Return cached value or compute via factory() and store."""
+        val = self.get(key, default=_KW_SENTINEL)
+        if val is not _KW_SENTINEL:
+            return cast(T, val)
+        computed = factory()
+        self.put(key, computed)
+        return computed
 
     def get(self,
         key: Any,
@@ -689,14 +732,17 @@ class FIFOCache(Generic[T]):
         key: Any,
         value: T,
     ) -> None:
+        evicted: tuple[Any, T] | None = None
         with self._lock:
             if key in self._cache:
                 self._cache[key] = value
                 return
             if len(self._cache) >= self.capacity:
-                self._cache.popitem(last=False)
+                evicted = self._cache.popitem(last=False)
                 self.metrics.record_eviction()
             self._cache[key] = value
+        if evicted is not None and self._on_evict is not None:
+            self._on_evict(evicted[0], evicted[1])
 
     def __getitem__(self,
         key: Any,
@@ -718,10 +764,13 @@ class LFUCache(Generic[T]):
 
     def __init__(self,
         capacity: int,
+        *,
+        on_evict: Callable[[Any, T], Any] | None = None,
     ) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
             raise ValueError("capacity must be an integer >= 1")
         self.capacity = capacity
+        self._on_evict = on_evict
         self._key_val: dict[Any, T] = {}
         self._key_freq: dict[Any, int] = {}
         self._freq_keys: dict[int, OrderedDict[Any, None]] = {}
@@ -730,12 +779,14 @@ class LFUCache(Generic[T]):
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
-        return len(self._key_val)
+        with self._lock:
+            return len(self._key_val)
 
     def __contains__(self,
         key: Any,
     ) -> bool:
-        return key in self._key_val
+        with self._lock:
+            return key in self._key_val
 
     def clear(self) -> None:
         with self._lock:
@@ -744,6 +795,66 @@ class LFUCache(Generic[T]):
             self._freq_keys.clear()
             self._min_freq = 0
             self.metrics.reset()
+
+    def peek(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Return value without updating frequency or hit/miss metrics."""
+        with self._lock:
+            return self._key_val.get(key, default)
+
+    def delete(self,
+        key: Any,
+    ) -> bool:
+        """Remove key from cache if present."""
+        with self._lock:
+            if key not in self._key_val:
+                return False
+            freq = self._key_freq.pop(key)
+            del self._key_val[key]
+            bucket = self._freq_keys[freq]
+            del bucket[key]
+            if not bucket:
+                del self._freq_keys[freq]
+                if self._min_freq == freq:
+                    self._min_freq = min(self._freq_keys) if self._freq_keys else 0
+            return True
+
+    def pop(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Remove and return value for key, or default if absent."""
+        with self._lock:
+            if key not in self._key_val:
+                return default
+            val = self._key_val.pop(key)
+            freq = self._key_freq.pop(key)
+            bucket = self._freq_keys[freq]
+            del bucket[key]
+            if not bucket:
+                del self._freq_keys[freq]
+                if self._min_freq == freq:
+                    self._min_freq = min(self._freq_keys) if self._freq_keys else 0
+            return val
+
+    def items(self) -> list[tuple[Any, T]]:
+        """Return a snapshot list of (key, value) pairs."""
+        with self._lock:
+            return list(self._key_val.items())
+
+    def get_or_set(self,
+        key: Any,
+        factory: Callable[[], T],
+    ) -> T:
+        """Return cached value or compute via factory() and store."""
+        val = self.get(key, default=_KW_SENTINEL)
+        if val is not _KW_SENTINEL:
+            return cast(T, val)
+        computed = factory()
+        self.put(key, computed)
+        return computed
 
     def _touch(self,
         key: Any,
@@ -776,21 +887,23 @@ class LFUCache(Generic[T]):
         key: Any,
         value: T,
     ) -> None:
+        evicted: tuple[Any, T] | None = None
         with self._lock:
             if key in self._key_val:
                 self._key_val[key] = value
                 self._touch(key)
                 return
             if len(self._key_val) >= self.capacity:
-                #? Evict least frequently used key (earliest inserted in min_freq
-                #? bucket)
+                # ? Evict least frequently used key (earliest inserted in min_freq
+                # ? bucket)
                 evict_bucket = self._freq_keys[self._min_freq]
                 evict_key, _ = evict_bucket.popitem(last=False)
                 if not evict_bucket:
                     del self._freq_keys[self._min_freq]
-                del self._key_val[evict_key]
+                evicted_val = self._key_val.pop(evict_key)
                 del self._key_freq[evict_key]
                 self.metrics.record_eviction()
+                evicted = (evict_key, evicted_val)
 
             self._key_val[key] = value
             self._key_freq[key] = 1
@@ -798,6 +911,8 @@ class LFUCache(Generic[T]):
             if 1 not in self._freq_keys:
                 self._freq_keys[1] = OrderedDict()
             self._freq_keys[1][key] = None
+        if evicted is not None and self._on_evict is not None:
+            self._on_evict(evicted[0], evicted[1])
 
     def __getitem__(self,
         key: Any,
@@ -820,30 +935,40 @@ class TTLCache(Generic[T]):
     def __init__(self,
         capacity: int,
         ttl_seconds: float,
+        *,
+        clock: Callable[[], float] | None = None,
+        on_evict: Callable[[Any, T], Any] | None = None,
     ) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
             raise ValueError("capacity must be an integer >= 1")
         if (
             isinstance(ttl_seconds, bool)
             or not isinstance(ttl_seconds, (int, float))
+            or not math.isfinite(float(ttl_seconds))
             or ttl_seconds <= 0
         ):
-            raise ValueError("ttl_seconds must be a positive number")
+            raise ValueError("ttl_seconds must be a finite positive number")
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
         self.capacity = capacity
         self.ttl_seconds = float(ttl_seconds)
+        self._clock = clock if clock is not None else time.monotonic
+        self._on_evict = on_evict
         self._cache: OrderedDict[Any, tuple[T, float]] = OrderedDict()
         self.metrics = CacheMetrics()
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
         self._purge_expired()
-        return len(self._cache)
+        with self._lock:
+            return len(self._cache)
 
     def __contains__(self,
         key: Any,
     ) -> bool:
         self._purge_expired()
-        return key in self._cache
+        with self._lock:
+            return key in self._cache
 
     def clear(self) -> None:
         with self._lock:
@@ -851,18 +976,78 @@ class TTLCache(Generic[T]):
             self.metrics.reset()
 
     def _purge_expired(self) -> None:
-        now = time.monotonic()
+        now = self._clock()
+        evicted: list[tuple[Any, T]] = []
         with self._lock:
             expired = [k for k, (_, exp) in self._cache.items() if exp <= now]
             for k in expired:
-                del self._cache[k]
+                val, _ = self._cache.pop(k)
                 self.metrics.record_eviction()
+                evicted.append((k, val))
+        if evicted and self._on_evict is not None:
+            for k, val in evicted:
+                self._on_evict(k, val)
+
+    def peek(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Return unexpired value without updating hit/miss metrics."""
+        now = self._clock()
+        with self._lock:
+            if key in self._cache:
+                val, exp = self._cache[key]
+                if exp > now:
+                    return val
+            return default
+
+    def delete(self,
+        key: Any,
+    ) -> bool:
+        """Remove key from cache if present."""
+        with self._lock:
+            if key in self._cache:
+                del self._cache[key]
+                return True
+            return False
+
+    def pop(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        """Remove and return unexpired value for key, or default."""
+        now = self._clock()
+        with self._lock:
+            if key in self._cache:
+                val, exp = self._cache.pop(key)
+                if exp > now:
+                    return val
+            return default
+
+    def items(self) -> list[tuple[Any, T]]:
+        """Return snapshot list of unexpired (key, value) pairs."""
+        self._purge_expired()
+        with self._lock:
+            return [(k, v) for k, (v, _) in self._cache.items()]
+
+    def get_or_set(self,
+        key: Any,
+        factory: Callable[[], T],
+    ) -> T:
+        """Return unexpired value or compute via factory() and store."""
+        val = self.get(key, default=_KW_SENTINEL)
+        if val is not _KW_SENTINEL:
+            return cast(T, val)
+        computed = factory()
+        self.put(key, computed)
+        return computed
 
     def get(self,
         key: Any,
         default: Any = None,
     ) -> Any:
-        now = time.monotonic()
+        now = self._clock()
+        evicted_val: tuple[Any, T] | None = None
         with self._lock:
             if key in self._cache:
                 val, exp = self._cache[key]
@@ -871,28 +1056,36 @@ class TTLCache(Generic[T]):
                     return val
                 del self._cache[key]
                 self.metrics.record_eviction()
+                evicted_val = (key, val)
             self.metrics.record_miss()
-            return default
+        if evicted_val is not None and self._on_evict is not None:
+            self._on_evict(evicted_val[0], evicted_val[1])
+        return default
 
     def put(self,
         key: Any,
         value: T,
     ) -> None:
-        now = time.monotonic()
+        now = self._clock()
         exp = now + self.ttl_seconds
+        evicted: list[tuple[Any, T]] = []
         with self._lock:
             if key in self._cache:
                 self._cache[key] = (value, exp)
                 return
-            #? Purge expired inline
             expired = [k for k, (_, e) in self._cache.items() if e <= now]
             for k in expired:
-                del self._cache[k]
+                val, _ = self._cache.pop(k)
                 self.metrics.record_eviction()
+                evicted.append((k, val))
             if len(self._cache) >= self.capacity:
-                self._cache.popitem(last=False)
+                ek, (ev, _) = self._cache.popitem(last=False)
                 self.metrics.record_eviction()
+                evicted.append((ek, ev))
             self._cache[key] = (value, exp)
+        if evicted and self._on_evict is not None:
+            for k, v in evicted:
+                self._on_evict(k, v)
 
     def __getitem__(self,
         key: Any,
@@ -907,6 +1100,84 @@ class TTLCache(Generic[T]):
         value: T,
     ) -> None:
         self.put(key, value)
+
+
+class WeightedLRUCache(Generic[T]):
+    """Byte- or cost-budgeted LRU cache evicting oldest entries once max_weight is
+    exceeded."""
+
+    def __init__(self,
+        max_weight: int,
+        *,
+        weigher: Callable[[Any, T], int] | None = None,
+        on_evict: Callable[[Any, T], Any] | None = None,
+    ) -> None:
+        if (
+            isinstance(max_weight, bool)
+            or not isinstance(max_weight, int)
+            or max_weight < 1
+        ):
+            raise ValueError("max_weight must be a positive integer")
+        self.max_weight = max_weight
+        self._weigher = (
+            weigher
+            if weigher is not None
+            else (lambda _k, v: len(v) if hasattr(v, "__len__") else 1)
+        )
+        self._on_evict = on_evict
+        self._cache: OrderedDict[Any, tuple[T, int]] = OrderedDict()
+        self._current_weight = 0
+        self.metrics = CacheMetrics()
+        self._lock = threading.Lock()
+
+    @property
+    def current_weight(self) -> int:
+        with self._lock:
+            return self._current_weight
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._cache)
+
+    def get(self,
+        key: Any,
+        default: Any = None,
+    ) -> Any:
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                self.metrics.record_hit()
+                return self._cache[key][0]
+            self.metrics.record_miss()
+            return default
+
+    def put(self,
+        key: Any,
+        value: T,
+    ) -> None:
+        weight = int(self._weigher(key, value))
+        if weight < 0:
+            raise ValueError("entry weight must be non-negative")
+        evicted: list[tuple[Any, T]] = []
+        with self._lock:
+            if key in self._cache:
+                _, old_w = self._cache.pop(key)
+                self._current_weight -= old_w
+            if weight > self.max_weight:
+                if self._on_evict is not None:
+                    evicted.append((key, value))
+                self.metrics.record_eviction()
+            else:
+                self._cache[key] = (value, weight)
+                self._current_weight += weight
+                while self._current_weight > self.max_weight and self._cache:
+                    ek, (ev, ew) = self._cache.popitem(last=False)
+                    self._current_weight -= ew
+                    self.metrics.record_eviction()
+                    evicted.append((ek, ev))
+        if evicted and self._on_evict is not None:
+            for k, v in evicted:
+                self._on_evict(k, v)
 
 
 def memoize_ttl(
@@ -925,11 +1196,11 @@ __all__ = [
     "RecencyTTLPolicy",
     "SingleFlight",
     "TTLCache",
+    "WeightedLRUCache",
     "async_ttl_cache",
     "memoize_ttl",
     "ttl_cache",
 ]
-
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,7 +16,7 @@ echo "Source Dir:   $SOURCE_DIR"
 
 #? 1. Clean previous build
 echo "-> Cleaning previous build..."
-rm -rf "$DOCS_DIR/_build"
+rm -rf "${DOCS_DIR:?}/_build"
 
 #? 2. Build HTML
 echo "-> Building HTML..."

@@ -55,7 +55,9 @@ Examples include:
 - `gunz_utils.benchmark` for benchmarking and profiling;
 - `gunz_utils.provenance` and `gunz_utils.provenance_graph` for lineage;
 - `gunz_utils.versioning` for versioned envelopes and migrations;
-- `gunz_utils.content_store` for content-addressed storage.
+- `gunz_utils.content_store` for content-addressed storage;
+- `gunz_utils.diff`, `gunz_utils.coercion`, and `gunz_utils.spec` for structured diff/RFC 6902 patching and typed validation;
+- `gunz_utils.intervals`, `gunz_utils.graph`, `gunz_utils.dag`, and `gunz_utils.probabilistic` for graph, interval, and sketching algorithms.
 
 ## 5. Safety and reproducibility
 

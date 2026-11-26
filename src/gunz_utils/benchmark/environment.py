@@ -44,12 +44,10 @@ def capture_noise_info() -> NoiseInfo:
         with contextlib.suppress(OSError, PermissionError):
             governors.add(path.read_text().strip())
     memory_max = None
-    try:
+    with contextlib.suppress(OSError, ValueError):
         raw = Path("/sys/fs/cgroup/memory.max").read_text().strip()
         if raw != "max":
             memory_max = int(raw)
-    except (OSError, ValueError):
-        pass
     return NoiseInfo(
         load_1m=load[0],
         load_5m=load[1],

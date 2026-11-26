@@ -20,16 +20,28 @@ __license__ = "Clear BSD"
 # =============================================================================
 # STANDARD LIBRARY IMPORTS
 # =============================================================================
+import importlib
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Sequence
+from typing import Literal
+
+try:
+    _accel = importlib.import_module("._accel", package=__package__)
+    _accel_levenshtein: Callable[..., int] | None = getattr(
+        _accel, "levenshtein_distance", None
+    )
+except ImportError:
+    _accel_levenshtein = None
 
 # =============================================================================
 # CONSTANTS
 # =============================================================================
-#? Tolerated inflection on the final word of a term.
+# ? Tolerated inflection on the final word of a term.
 _SUFFIXES: str = r"(?:s|es|ies|ed|ing|d)?"
-#? A word separator within a multi-word term (space or any hyphen).
+# ? A word separator within a multi-word term (space or any hyphen).
 _SEPARATOR: str = r"[-\u2010\u2011 ]"
+
 
 # =============================================================================
 # PUBLIC API
@@ -80,9 +92,7 @@ def word_pattern(
 
     if head:
         head_pattern = _SEPARATOR.join(re.escape(word) for word in head.split(" "))
-        pattern = (
-            rf"(?<!\w){head_pattern}{_SEPARATOR}{tail_pattern}(?!\w)"
-        )
+        pattern = rf"(?<!\w){head_pattern}{_SEPARATOR}{tail_pattern}(?!\w)"
     else:
         pattern = rf"(?<!\w){tail_pattern}(?!\w)"
 
@@ -146,7 +156,8 @@ def deduplicate_spans(
     for item in candidates:
         if len(item) != 3:
             raise ValueError(
-                "each candidate span must be a 3-tuple (start, end, payload)")
+                "each candidate span must be a 3-tuple (start, end, payload)"
+            )
         start, end, payload = item
         if isinstance(start, bool) or not isinstance(start, int) or start < 0:
             raise ValueError("span start must be a non-negative integer")
@@ -160,8 +171,7 @@ def deduplicate_spans(
 
     for start, end, payload in ordered:
         if any(
-            start < span_end and end > span_start
-            for span_start, span_end in occupied
+            start < span_end and end > span_start for span_start, span_end in occupied
         ):
             continue
         occupied.append((start, end))
@@ -198,11 +208,11 @@ def truncate(
     """
     if not isinstance(text, str):
         raise TypeError("text must be a str")
-    if isinstance(
-    max_length,
-    bool) or not isinstance(
-        max_length,
-         int) or max_length < 0:
+    if (
+        isinstance(max_length, bool)
+        or not isinstance(max_length, int)
+        or max_length < 0
+    ):
         raise ValueError("max_length must be a non-negative integer")
     if not isinstance(suffix, str):
         raise TypeError("suffix must be a str")
@@ -215,7 +225,7 @@ def truncate(
     if not word_boundary:
         return text[:target_len] + suffix
 
-    cut = text[:target_len + 1]
+    cut = text[: target_len + 1]
     last_space = cut.rfind(" ")
     if last_space > 0:
         return text[:last_space].rstrip() + suffix
@@ -228,7 +238,8 @@ def truncate_text(
     *,
     suffix: str = "...",
 ) -> str:
-    """Truncate text to max_length, appending suffix if truncated. Alias for truncate.
+    """Truncate text to max_length, appending suffix if truncated. Alias for
+    truncate.
     """
     return truncate(text, max_length, suffix=suffix, word_boundary=False)
 
@@ -285,11 +296,11 @@ def levenshtein_distance(
     if not isinstance(a, str) or not isinstance(b, str):
         raise TypeError("inputs must be strings")
     if max_distance is not None:
-        if isinstance(
-    max_distance,
-    bool) or not isinstance(
-        max_distance,
-         int) or max_distance < 0:
+        if (
+            isinstance(max_distance, bool)
+            or not isinstance(max_distance, int)
+            or max_distance < 0
+        ):
             raise ValueError("max_distance must be a non-negative integer or None")
 
     if a == b:
@@ -304,20 +315,38 @@ def levenshtein_distance(
     if len(a) > len(b):
         a, b = b, a
 
+    if _accel_levenshtein is not None:
+        if max_distance is None:
+            return _accel_levenshtein(a, b)
+        return _accel_levenshtein(a, b, max_distance)
+
     if max_distance is not None and len(b) - len(a) > max_distance:
         return max_distance + 1
 
     prev = list(range(len(a) + 1))
+    inf = len(b) + len(a) + 1
     for j, ch_b in enumerate(b, 1):
-        curr = [j] * (len(a) + 1)
-        for i, ch_a in enumerate(a, 1):
-            cost = 0 if ch_a == ch_b else 1
-            curr[i] = min(
+        curr = [inf] * (len(a) + 1)
+        if max_distance is None:
+            curr[0] = j
+            lo, hi = 1, len(a)
+        else:
+            lo = max(1, j - max_distance)
+            hi = min(len(a), j + max_distance)
+            if j <= max_distance:
+                curr[0] = j
+        row_min = curr[0]
+        for i in range(lo, hi + 1):
+            cost = 0 if a[i - 1] == ch_b else 1
+            val = min(
                 curr[i - 1] + 1,
                 prev[i] + 1,
                 prev[i - 1] + cost,
             )
-        if max_distance is not None and min(curr) > max_distance:
+            curr[i] = val
+            if val < row_min:
+                row_min = val
+        if max_distance is not None and row_min > max_distance:
             return max_distance + 1
         prev = curr
 
@@ -430,9 +459,9 @@ def jaro_winkler_similarity(
         k += 1
 
     jaro = (
-        (matches / len_a) +
-        (matches / len_b) +
-        ((matches - transpositions / 2) / matches)
+        (matches / len_a)
+        + (matches / len_b)
+        + ((matches - transpositions / 2) / matches)
     ) / 3.0
 
     prefix_len = 0
@@ -475,6 +504,7 @@ def word_wrap(
         raise ValueError("width must be a positive integer")
 
     import textwrap
+
     lines = []
     paragraphs = text.split("\n")
     for i, p in enumerate(paragraphs):
@@ -515,6 +545,7 @@ def dedent_block(
     if not isinstance(text, str):
         raise TypeError("text must be a str")
     import textwrap
+
     return textwrap.dedent(text)
 
 
@@ -547,10 +578,28 @@ def snake_to_camel(
     return result
 
 
-_MINOR_WORDS = frozenset({
-    "a", "an", "and", "as", "at", "but", "by", "for", "in",
-    "nor", "of", "on", "or", "so", "the", "to", "up", "yet"
-})
+_MINOR_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "but",
+        "by",
+        "for",
+        "in",
+        "nor",
+        "of",
+        "on",
+        "or",
+        "so",
+        "the",
+        "to",
+        "up",
+        "yet",
+    }
+)
 
 
 def title_case(
@@ -594,6 +643,67 @@ def strip_problematic_chars(
     return text.replace("\u2010", "-").replace("\u2011", "-").replace("\x16", "")
 
 
+def normalize_unicode(
+    text: str,
+    *,
+    form: Literal["NFC", "NFD", "NFKC", "NFKD"] = "NFC",
+) -> str:
+    """Normalize Unicode text using the specified normalization form."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a str")
+    if form not in ("NFC", "NFD", "NFKC", "NFKD"):
+        raise ValueError(f"unsupported normalization form: {form!r}")
+    return unicodedata.normalize(form, text)
+
+
+def strip_accents(
+    text: str,
+) -> str:
+    """Remove combining diacritical marks from Unicode text."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a str")
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def pluralize_count(
+    count: int,
+    singular: str,
+    plural: str | None = None,
+) -> str:
+    """Format a count with singular or plural noun form."""
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise TypeError("count must be an int")
+    form = (
+        singular
+        if abs(count) == 1
+        else (plural if plural is not None else f"{singular}s")
+    )
+    return f"{count} {form}"
+
+
+def redact_middle(
+    text: str,
+    *,
+    keep_start: int = 2,
+    keep_end: int = 2,
+    mask: str = "*",
+) -> str:
+    """Mask the middle portion of a string while keeping prefix and suffix."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a str")
+    if keep_start < 0 or keep_end < 0:
+        raise ValueError("keep_start and keep_end must be non-negative")
+    if not text:
+        return ""
+    if len(text) <= keep_start + keep_end:
+        return mask * len(text)
+    head = text[:keep_start] if keep_start else ""
+    tail = text[-keep_end:] if keep_end else ""
+    hidden = len(text) - keep_start - keep_end
+    return f"{head}{mask * hidden}{tail}"
+
+
 __all__ = [
     "blank_spans",
     "camel_to_snake",
@@ -604,8 +714,12 @@ __all__ = [
     "indent_block",
     "jaro_winkler_similarity",
     "levenshtein_distance",
+    "normalize_unicode",
+    "pluralize_count",
+    "redact_middle",
     "slugify",
     "snake_to_camel",
+    "strip_accents",
     "strip_problematic_chars",
     "title_case",
     "truncate",

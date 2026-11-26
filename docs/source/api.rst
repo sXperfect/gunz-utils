@@ -256,6 +256,11 @@ from :mod:`gunz_utils`.
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: gunz_utils.sqlite_cache
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. automodule:: gunz_utils.collections
    :members:
    :undoc-members:
@@ -417,6 +422,151 @@ The benchmark package exposes its supported API through
 .. automodule:: gunz_utils.benchmark
    :members:
    :imported-members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.artifacts
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.backends
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.build
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.cli
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.compare
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.diagnostics
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.environment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.experiment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.export
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.gate
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.history
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.io
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.metrics
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.overhead
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.perf
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.performance
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.plot
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.policy
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.process
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.protocol
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.report
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.result
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.run_directory
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.runner
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.safe_io
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.schema
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.suite
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.trends
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.benchmark.worker
+   :members:
    :undoc-members:
    :show-inheritance:
 

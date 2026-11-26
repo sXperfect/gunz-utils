@@ -8,6 +8,7 @@ import asyncio
 # STANDARD LIBRARY IMPORTS
 # =============================================================================
 import contextlib
+import heapq
 import inspect
 import math
 import time
@@ -92,35 +93,27 @@ class WorkflowStage:
         if isinstance(self.dependencies, (str, bytes, bytearray)):
             raise TypeError(
                 f"stage dependencies must be a sequence of "
-                    f"strings, not {type(self.dependencies).__name__}"
+                f"strings, not {type(self.dependencies).__name__}"
             )
         try:
             dependencies = tuple(self.dependencies)
         except TypeError as exc:
             raise TypeError(
                 f"stage dependencies must be an iterable, "
-                    f"got {type(self.dependencies).__name__}"
+                f"got {type(self.dependencies).__name__}"
             ) from exc
 
-        if any(
-            not isinstance(item, str) or not item.strip()
-            for item in dependencies
-        ):
-            raise ValueError(
-                "stage dependencies must contain non-empty string names"
-            )
+        if any(not isinstance(item, str) or not item.strip() for item in dependencies):
+            raise ValueError("stage dependencies must contain non-empty string names")
         if len(set(dependencies)) != len(dependencies):
             raise ValueError("stage dependencies must not contain duplicates")
         if self.name in dependencies:
             raise ValueError("stage cannot depend on itself")
 
         if self.fingerprint is not None and (
-            not isinstance(self.fingerprint, str)
-            or not self.fingerprint
+            not isinstance(self.fingerprint, str) or not self.fingerprint
         ):
-            raise ValueError(
-                "fingerprint must be None or a non-empty string"
-            )
+            raise ValueError("fingerprint must be None or a non-empty string")
 
         object.__setattr__(
             self,
@@ -152,9 +145,7 @@ def _validate_rollback_timeout(
         or not math.isfinite(timeout)
         or timeout <= 0
     ):
-        raise ValueError(
-            "rollback_timeout must be a finite positive number or None"
-        )
+        raise ValueError("rollback_timeout must be a finite positive number or None")
     return float(timeout)
 
 
@@ -171,17 +162,15 @@ class WorkflowDAG:
             stage_list = list(stages)
         except TypeError as exc:
             raise TypeError(
-                "stages must be an iterable of WorkflowStage instances") from exc
+                "stages must be an iterable of WorkflowStage instances"
+            ) from exc
         for stage in stage_list:
             if not isinstance(stage, WorkflowStage):
                 raise TypeError(
                     f"stages must contain WorkflowStage "
-                        f"instances, got {type(stage).__name__}"
+                    f"instances, got {type(stage).__name__}"
                 )
-        self.stages = {
-            stage.name: stage
-            for stage in stage_list
-        }
+        self.stages = {stage.name: stage for stage in stage_list}
         if len(self.stages) != len(stage_list):
             raise ValueError("stage names must be unique")
         if any(not name.strip() for name in self.stages):
@@ -221,18 +210,14 @@ class WorkflowDAG:
                     continue
 
                 if dependency not in self.stages:
-                    raise KeyError(
-                        f"missing stage dependency {dependency!r}"
-                    )
+                    raise KeyError(f"missing stage dependency {dependency!r}")
                 if dependency in permanent:
                     continue
                 if dependency in temporary:
                     raise ValueError("workflow DAG cycle detected")
 
                 temporary.add(dependency)
-                stack.append(
-                    (dependency, iter(self.stages[dependency].dependencies))
-                )
+                stack.append((dependency, iter(self.stages[dependency].dependencies)))
 
         return tuple(result)
 
@@ -313,9 +298,7 @@ class WorkflowDAG:
 
             if dependency not in memo and dependency not in visited:
                 visited.add(dependency)
-                stack.append(
-                    (dependency, iter(self.stages[dependency].dependencies))
-                )
+                stack.append((dependency, iter(self.stages[dependency].dependencies)))
 
         res = memo[name]
         self._fingerprint_memo[name] = res
@@ -408,7 +391,8 @@ class WorkflowDAG:
             raise TypeError("transitive must be bool")
         if not transitive:
             return tuple(
-                s_name for s_name in self._order
+                s_name
+                for s_name in self._order
                 if name in self.stages[s_name].dependencies
             )
 
@@ -510,7 +494,7 @@ class WorkflowDAG:
                         await res
                 except asyncio.CancelledError as exc:
                     errors.append((name, exc))
-                    for rem_name in rev_order[idx + 1:]:
+                    for rem_name in rev_order[idx + 1 :]:
                         rem_stage = self.stages[rem_name]
                         if rem_stage.compensate is not None:
                             errors.append(
@@ -539,13 +523,9 @@ class WorkflowDAG:
         """
         collected: list[tuple[str, BaseException]] = []
         rollback_task = asyncio.create_task(
-            self._rollback_async(
-                completed_order, outputs, collected_errors=collected
-            )
+            self._rollback_async(completed_order, outputs, collected_errors=collected)
         )
-        effective_timeout = (
-            timeout if timeout is not None else self.rollback_timeout
-        )
+        effective_timeout = timeout if timeout is not None else self.rollback_timeout
         deadline = (
             time.monotonic() + effective_timeout
             if effective_timeout is not None
@@ -553,12 +533,9 @@ class WorkflowDAG:
         )
 
         timed_out = False
+        caller_cancelled = False
         while not rollback_task.done():
-            remaining = (
-                deadline - time.monotonic()
-                if deadline is not None
-                else None
-            )
+            remaining = deadline - time.monotonic() if deadline is not None else None
             if remaining is not None and remaining <= 0:
                 timed_out = True
                 rollback_task.cancel()
@@ -576,7 +553,10 @@ class WorkflowDAG:
                 rollback_task.cancel()
                 break
             except asyncio.CancelledError:
-                pass
+                caller_cancelled = True
+
+        if caller_cancelled:
+            raise asyncio.CancelledError
 
         if timed_out:
             join_timeout = (
@@ -589,9 +569,7 @@ class WorkflowDAG:
             errors: list[tuple[str, BaseException]] = [
                 (
                     "rollback_timeout",
-                    TimeoutError(
-                        f"rollback exceeded timeout of {effective_timeout}s"
-                    ),
+                    TimeoutError(f"rollback exceeded timeout of {effective_timeout}s"),
                 )
             ]
             errors.extend(collected)
@@ -644,7 +622,8 @@ class WorkflowDAG:
         """
         if cache is not None and not isinstance(cache, MutableMapping):
             raise TypeError(
-                f"cache must be a MutableMapping, got {type(cache).__name__}")
+                f"cache must be a MutableMapping, got {type(cache).__name__}"
+            )
         store = cache if cache is not None else {}
         outputs: dict[str, Any] = {}
         executed_order: list[str] = []
@@ -653,19 +632,14 @@ class WorkflowDAG:
         for name in self._order:
             stage = self.stages[name]
             fingerprint = self.effective_fingerprint(name)
-            key = (
-                (name, fingerprint)
-                if fingerprint is not None
-                else None
-            )
+            key = (name, fingerprint) if fingerprint is not None else None
 
             if key is not None and key in store:
                 outputs[name] = store[key]
                 continue
 
             dependency_outputs = {
-                dependency: outputs[dependency]
-                for dependency in stage.dependencies
+                dependency: outputs[dependency] for dependency in stage.dependencies
             }
             try:
                 output = stage.run(dependency_outputs)
@@ -673,8 +647,9 @@ class WorkflowDAG:
                     if asyncio.iscoroutine(output):
                         output.close()
                     raise TypeError(
-    f"stage {name!r} returned an awaitable in synchronous execute(); "
-    "use async_execute() instead" )
+                        f"stage {name!r} returned an awaitable in sync execute(); "
+                        "use async_execute() instead"
+                    )
             except BaseException as exc:
                 compensation_errors = self._rollback_sync(executed_order, outputs)
                 raise WorkflowExecutionError(
@@ -741,7 +716,8 @@ class WorkflowDAG:
 
         if cache is not None and not isinstance(cache, MutableMapping):
             raise TypeError(
-                f"cache must be a MutableMapping, got {type(cache).__name__}")
+                f"cache must be a MutableMapping, got {type(cache).__name__}"
+            )
 
         sem = (
             asyncio.Semaphore(concurrency_limit)
@@ -790,16 +766,12 @@ class WorkflowDAG:
                     if hasattr(budget, "consume_steps"):
                         budget.consume_steps(1)
 
-                async with (sem if sem is not None else nullcontext()):
+                async with sem if sem is not None else nullcontext():
                     if cancel_event.is_set():
                         return
 
                     fingerprint = self.effective_fingerprint(name)
-                    key = (
-                        (name, fingerprint)
-                        if fingerprint is not None
-                        else None
-                    )
+                    key = (name, fingerprint) if fingerprint is not None else None
 
                     if key is not None and key in store:
                         outputs[name] = store[key]
@@ -956,7 +928,7 @@ def _normalize_graph(
     graph: Mapping[T, Iterable[T]],
 ) -> dict[T, set[T]]:
     adj: dict[T, set[T]] = {k: set(v) for k, v in graph.items()}
-    #? Ensure all referenced target nodes exist in adj
+    # ? Ensure all referenced target nodes exist in adj
     for targets in list(adj.values()):
         for node in targets:
             if node not in adj:
@@ -985,7 +957,7 @@ def detect_cycles(
     Returns a list of cycles, each represented as a list of nodes.
     """
     adj = _normalize_graph(graph)
-    visited: dict[T, int] = {}  #? 0: visiting, 1: visited
+    visited: dict[T, int] = {}  # ? 0: visiting, 1: visited
     stack: list[T] = []
     cycles: list[list[T]] = []
 
@@ -997,7 +969,7 @@ def detect_cycles(
         for nxt in adj.get(node, ()):
             state = visited.get(nxt)
             if state == 0:
-                #? Cycle found
+                # ? Cycle found
                 idx = stack.index(nxt)
                 cycles.append(stack[idx:] + [nxt])
             elif state is None:
@@ -1020,30 +992,55 @@ def is_dag(
 
 def topological_sort(
     graph: Mapping[T, Iterable[T]],
+    *,
+    key: Callable[[T], Any] | None = None,
 ) -> list[T]:
     """Return a topological sort of nodes in a directed acyclic graph.
+
+    When ``key`` is supplied, breaks ties in ascending priority order using a
+    min-heap.
 
     Raises
     ------
     CycleError
         If the graph contains at least one cycle.
     """
-    adj = _normalize_graph(graph)
+    adj: dict[T, list[T]] = {k: list(dict.fromkeys(v)) for k, v in graph.items()}
+    for targets in list(adj.values()):
+        for node in targets:
+            if node not in adj:
+                adj[node] = []
+
     in_degree: dict[T, int] = {k: 0 for k in adj}
     for targets in adj.values():
         for t in targets:
             in_degree[t] = in_degree.get(t, 0) + 1
 
-    ready = [k for k, deg in in_degree.items() if deg == 0]
     result: list[T] = []
-
-    while ready:
-        node = ready.pop()
-        result.append(node)
-        for nxt in adj.get(node, ()):
-            in_degree[nxt] -= 1
-            if in_degree[nxt] == 0:
-                ready.append(nxt)
+    if key is not None:
+        heap: list[tuple[Any, int, T]] = []
+        seq = 0
+        for node_k, deg in in_degree.items():
+            if deg == 0:
+                heapq.heappush(heap, (key(node_k), seq, node_k))
+                seq += 1
+        while heap:
+            _, _, node = heapq.heappop(heap)
+            result.append(node)
+            for nxt in adj.get(node, ()):
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    heapq.heappush(heap, (key(nxt), seq, nxt))
+                    seq += 1
+    else:
+        ready = [k for k, deg in in_degree.items() if deg == 0]
+        while ready:
+            node = ready.pop()
+            result.append(node)
+            for nxt in adj.get(node, ()):
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    ready.append(nxt)
 
     if len(result) != len(adj):
         cycles = detect_cycles(graph)
@@ -1103,7 +1100,7 @@ def ancestors(
 ) -> set[T]:
     """Return all upstream nodes that can reach `node`."""
     adj = _normalize_graph(graph)
-    #? Reverse graph
+    # ? Reverse graph
     rev: dict[T, set[T]] = {k: set() for k in adj}
     for u, targets in adj.items():
         for v in targets:
@@ -1147,18 +1144,26 @@ def subgraph(
 def transitive_reduction(
     graph: Mapping[T, Iterable[T]],
 ) -> dict[T, set[T]]:
-    """Compute the transitive reduction of a DAG."""
+    """Compute the transitive reduction of a DAG in O(V * E) bitmask passes."""
     topo = topological_sort(graph)
     adj = _normalize_graph(graph)
-    reduction: dict[T, set[T]] = {u: set(adj.get(u, ())) for u in topo}
+    idx_of = {node: i for i, node in enumerate(topo)}
+    reach = [0] * len(topo)
+    reduction: dict[T, set[T]] = {u: set() for u in topo}
 
-    for u in topo:
-        targets = list(reduction[u])
-        for v in targets:
-            for w in reduction[u]:
-                if w != v and has_path(reduction, w, v):
-                    reduction[u].discard(v)
-                    break
+    for u in reversed(topo):
+        u_idx = idx_of[u]
+        neighbors = [v for v in adj.get(u, ()) if v in idx_of]
+        #? Process neighbors in topological order so earlier paths populate indirect
+        #? reachability
+        neighbors.sort(key=idx_of.__getitem__)
+        u_reach = 0
+        for v in neighbors:
+            v_bit = 1 << idx_of[v]
+            if not (u_reach & v_bit):
+                reduction[u].add(v)
+            u_reach |= v_bit | reach[idx_of[v]]
+        reach[u_idx] = u_reach
     return reduction
 
 
@@ -1184,7 +1189,19 @@ def critical_path(
     if not topo:
         return ([], 0.0)
 
-    dist: dict[T, float] = {u: float(weights.get(u, 0.0)) for u in topo}
+    def _node_weight(
+        node: T,
+    ) -> float:
+        raw = weights.get(node, 0.0)
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, (int, float))
+            or not math.isfinite(float(raw))
+        ):
+            raise ValueError(f"weight for node {node!r} must be a finite number")
+        return float(raw)
+
+    dist: dict[T, float] = {u: _node_weight(u) for u in topo}
     prev: dict[T, T | None] = {u: None for u in topo}
 
     adj = _normalize_graph(graph)
@@ -1192,16 +1209,16 @@ def critical_path(
     for u in topo:
         u_dist = dist[u]
         for v in adj.get(u, ()):
-            v_weight = float(weights.get(v, 0.0))
+            v_weight = _node_weight(v)
             if u_dist + v_weight > dist[v]:
                 dist[v] = u_dist + v_weight
                 prev[v] = u
 
-    #? Find node with maximum distance
+    # ? Find node with maximum distance
     end_node = max(topo, key=lambda n: dist[n])
     max_weight = dist[end_node]
 
-    #? Reconstruct path
+    # ? Reconstruct path
     path: list[T] = []
     curr: T | None = end_node
     while curr is not None:
@@ -1210,6 +1227,41 @@ def critical_path(
     path.reverse()
 
     return path, max_weight
+
+
+def to_mermaid(
+    graph: Mapping[T, Iterable[T]],
+    *,
+    direction: str = "TD",
+) -> str:
+    """Export a directed graph as a Mermaid flowchart diagram."""
+    lines = [f"flowchart {direction}"]
+    adj = _normalize_graph(graph)
+    for u in adj:
+        targets = sorted(adj[u], key=str)
+        if not targets:
+            lines.append(f"    {u}")
+        for v in targets:
+            lines.append(f"    {u} --> {v}")
+    return "\n".join(lines)
+
+
+def to_dot(
+    graph: Mapping[T, Iterable[T]],
+    *,
+    name: str = "G",
+) -> str:
+    """Export a directed graph in Graphviz DOT format."""
+    lines = [f"digraph {name} {{"]
+    adj = _normalize_graph(graph)
+    for u in adj:
+        targets = sorted(adj[u], key=str)
+        if not targets:
+            lines.append(f'    "{u}";')
+        for v in targets:
+            lines.append(f'    "{u}" -> "{v}";')
+    lines.append("}")
+    return "\n".join(lines)
 
 
 __all__ = [
@@ -1226,6 +1278,8 @@ __all__ = [
     "is_dag",
     "parallel_levels",
     "subgraph",
+    "to_dot",
+    "to_mermaid",
     "topological_sort",
     "transitive_reduction",
 ]

@@ -557,11 +557,8 @@ class SecureStore:
                 flags |= os.O_CLOEXEC
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
-            try:
+            with contextlib.suppress(FileExistsError):
                 descriptor = os.open(path, flags, _KEY_FILE_MODE)
-            except FileExistsError:
-                pass
-            else:
                 os.close(descriptor)
         cls._ensure_private_file(path)
 
@@ -1201,7 +1198,11 @@ class SecureStore:
                             if self._conn.in_transaction:
                                 self._conn.execute("ROLLBACK")
                         except Exception:
-                            pass
+                            import logging
+
+                            logging.getLogger(__name__).debug(
+                                "rollback failed after commit error", exc_info=True
+                            )
                         if self._conn.in_transaction:
                             self._reconnect_database()
                         raise

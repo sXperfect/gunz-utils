@@ -36,7 +36,8 @@ def as_readonly_view(
         view = memoryview(data)
     except TypeError as exc:
         raise TypeError(
-            f"expected a bytes-like object, got {type(data).__name__}") from exc
+            f"expected a bytes-like object, got {type(data).__name__}"
+        ) from exc
     try:
         byte_view = view.cast("B")
     except (BufferError, TypeError, ValueError):
@@ -75,7 +76,11 @@ def dispatch(
 
 
 class RingBuffer:
-    """Fixed-capacity circular byte buffer for binary streaming."""
+    """Fixed-capacity circular byte buffer for binary streaming.
+
+    Note: For a generic object FIFO ring buffer, see
+    :class:`gunz_utils.structures.RingBuffer`.
+    """
 
     def __init__(self,
         capacity: int,
@@ -215,7 +220,11 @@ class ChunkedBuffer:
         self._total_bytes = 0
 
 
+ByteRingBuffer = RingBuffer
+
+
 __all__ = [
+    "ByteRingBuffer",
     "ChunkedBuffer",
     "RingBuffer",
     "as_readonly_view",

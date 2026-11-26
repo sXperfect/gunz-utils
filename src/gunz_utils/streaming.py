@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import heapq
 import itertools
 import json
 import math
+import time
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, BinaryIO, TextIO, TypeVar
 
@@ -61,8 +63,8 @@ def _iter_jsonl_gen(
             if not line:
                 break
             if len(line) > max_line_length or (
-    not line.endswith("\n") and bool(
-        handle.readline(1))):
+                not line.endswith("\n") and bool(handle.readline(1))
+            ):
                 raise ValueError(
                     f"JSON Lines record exceeds maximum line length ({max_line_length})"
                 )
@@ -166,7 +168,6 @@ def write_jsonl(
     if buffer:
         handle.write("".join(buffer))
     return count
-
 
 
 def fingerprint(
@@ -477,32 +478,92 @@ def stream_windowed(
 def stream_batch(
     iterable: Iterable[T],
     max_size: int,
+    *,
+    max_interval: float | None = None,
 ) -> Iterator[list[T]]:
-    """Chunk an iterable into fixed-capacity lists.
-
-    Parameters
-    ----------
-    iterable : Iterable[T]
-        Stream of items to batch.
-    max_size : int
-        Maximum number of items per batch (must be >= 1).
-
-    Yields
-    ------
-    list[T]
-        Batches with size between 1 and ``max_size``.
-    """
+    """Chunk an iterable into fixed-capacity lists, optionally flushing by elapsed
+    interval."""
     if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size < 1:
         raise ValueError("max_size must be an integer >= 1")
+    if max_interval is not None and (
+        max_interval <= 0 or not math.isfinite(max_interval)
+    ):
+        raise ValueError("max_interval must be a positive finite float or None")
 
     batch: list[T] = []
+    batch_start = time.monotonic()
     for item in iterable:
+        now = time.monotonic()
+        if batch and max_interval is not None and (now - batch_start) >= max_interval:
+            yield batch
+            batch = []
+            batch_start = now
+        if not batch:
+            batch_start = now
         batch.append(item)
         if len(batch) >= max_size:
             yield batch
             batch = []
+            batch_start = time.monotonic()
     if batch:
         yield batch
+
+
+async def async_stream_batch(
+    aiterable: AsyncIterable[T],
+    max_size: int,
+    *,
+    max_interval: float | None = None,
+) -> AsyncIterator[list[T]]:
+    """Asynchronously chunk an async iterable by size or max_interval."""
+    if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size < 1:
+        raise ValueError("max_size must be an integer >= 1")
+    if max_interval is not None and (
+        max_interval <= 0 or not math.isfinite(max_interval)
+    ):
+        raise ValueError("max_interval must be a positive finite float or None")
+
+    batch: list[T] = []
+    batch_start = time.monotonic()
+    async for item in aiterable:
+        now = time.monotonic()
+        if batch and max_interval is not None and (now - batch_start) >= max_interval:
+            yield batch
+            batch = []
+            batch_start = now
+        if not batch:
+            batch_start = now
+        batch.append(item)
+        if len(batch) >= max_size:
+            yield batch
+            batch = []
+            batch_start = time.monotonic()
+    if batch:
+        yield batch
+
+
+def stream_merge_sorted(
+    *iterables: Iterable[T],
+    key: Callable[[T], Any] | None = None,
+    reverse: bool = False,
+) -> Iterator[T]:
+    """Lazily merge sorted iterables preserving sorted order."""
+    return heapq.merge(*iterables, key=key, reverse=reverse)  # type: ignore[arg-type]
+
+
+def stream_dedupe_consecutive(
+    iterable: Iterable[T],
+    *,
+    key: Callable[[T], Any] | None = None,
+) -> Iterator[T]:
+    """Yield items while collapsing consecutive duplicates."""
+    sentinel = object()
+    prev_key: Any = sentinel
+    for item in iterable:
+        k = key(item) if key is not None else item
+        if prev_key is sentinel or k != prev_key:
+            yield item
+            prev_key = k
 
 
 def stream_filter_none(
@@ -640,17 +701,37 @@ class AsyncStreamBuffer:
 
     def __init__(self,
         max_bytes: int = 0,
+        *,
+        block_when_full: bool = False,
     ) -> None:
-        if isinstance(
-    max_bytes,
-    bool) or not isinstance(
-        max_bytes,
-         int) or max_bytes < 0:
+        if (
+            isinstance(
+                max_bytes,
+                bool,
+            )
+            or not isinstance(max_bytes, int)
+            or max_bytes < 0
+        ):
             raise ValueError("max_bytes must be a non-negative integer")
         self.max_bytes = max_bytes
+        self.block_when_full = block_when_full
         self._buffer = bytearray()
         self._eof = False
-        self._event = asyncio.Event()
+        self._event: asyncio.Event | None = None
+        self._space_event: asyncio.Event | None = None
+
+    def _get_event(self) -> asyncio.Event:
+        if self._event is None:
+            self._event = asyncio.Event()
+            if self._eof or len(self._buffer) > 0:
+                self._event.set()
+        return self._event
+
+    def _get_space_event(self) -> asyncio.Event:
+        if self._space_event is None:
+            self._space_event = asyncio.Event()
+            self._space_event.set()
+        return self._space_event
 
     def is_eof(self) -> bool:
         """Return True if EOF has been signaled and buffer is empty."""
@@ -659,7 +740,10 @@ class AsyncStreamBuffer:
     def write_eof(self) -> None:
         """Signal EOF to waiting readers."""
         self._eof = True
-        self._event.set()
+        if self._event is not None:
+            self._event.set()
+        if self._space_event is not None:
+            self._space_event.set()
 
     async def write(self,
         data: bytes | bytearray | memoryview,
@@ -668,10 +752,20 @@ class AsyncStreamBuffer:
         if self._eof:
             raise RuntimeError("cannot write to closed buffer")
         view = memoryview(data).cast("B")
-        if self.max_bytes > 0 and len(self._buffer) + len(view) > self.max_bytes:
-            raise ValueError("buffer capacity exceeded")
+        if self.max_bytes > 0:
+            if len(view) > self.max_bytes and self.block_when_full:
+                raise ValueError("single write exceeds buffer max_bytes")
+            space_ev = self._get_space_event()
+            while len(self._buffer) + len(view) > self.max_bytes:
+                if not self.block_when_full:
+                    raise ValueError("buffer capacity exceeded")
+                if self._eof:
+                    raise RuntimeError("cannot write to closed buffer")
+                space_ev.clear()
+                await space_ev.wait()
         self._buffer.extend(view)
-        self._event.set()
+        if self._event is not None:
+            self._event.set()
         return len(view)
 
     async def read(self,
@@ -680,19 +774,24 @@ class AsyncStreamBuffer:
         """Read up to n bytes from buffer, waiting if empty until data or EOF."""
         if n == 0:
             return b""
+        ev = self._get_event()
         while len(self._buffer) == 0:
             if self._eof:
                 return b""
-            self._event.clear()
-            await self._event.wait()
+            ev.clear()
+            await ev.wait()
 
         if n < 0 or n >= len(self._buffer):
             out = bytes(self._buffer)
             self._buffer.clear()
+            if self._space_event is not None:
+                self._space_event.set()
             return out
 
         out = bytes(self._buffer[:n])
         del self._buffer[:n]
+        if self._space_event is not None:
+            self._space_event.set()
         return out
 
 
@@ -727,22 +826,33 @@ class AsyncDelimitedReader:
         """
         if not delimiter:
             raise ValueError("delimiter must not be empty")
+        if max_bytes is not None and (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or max_bytes < 1
+        ):
+            raise ValueError("max_bytes must be a positive integer or None")
 
         while True:
             idx = self._buffer.find(delimiter)
             if idx != -1:
                 end = idx + len(delimiter)
+                if max_bytes is not None and end > max_bytes:
+                    raise ValueError(f"record exceeds max_bytes limit ({max_bytes})")
                 res = bytes(self._buffer[:end])
                 del self._buffer[:end]
                 return res
 
             if max_bytes is not None and len(self._buffer) >= max_bytes:
                 raise ValueError(
-                    f"delimiter not found within max_bytes limit ({max_bytes})")
+                    f"delimiter not found within max_bytes limit ({max_bytes})"
+                )
 
             chunk = await self.stream.read(4096)
             if not chunk:
-                #? EOF reached
+                # ? EOF reached
+                if max_bytes is not None and len(self._buffer) > max_bytes:
+                    raise ValueError(f"record exceeds max_bytes limit ({max_bytes})")
                 res = bytes(self._buffer)
                 self._buffer.clear()
                 return res
@@ -755,15 +865,18 @@ __all__ = [
     "BoundedWriter",
     "DigestWriter",
     "StreamCopyResult",
+    "async_stream_batch",
     "copy_and_hash",
     "fingerprint",
     "hash_stream",
     "iter_jsonl",
     "stream_batch",
+    "stream_dedupe_consecutive",
     "stream_drain",
     "stream_drop_while",
     "stream_filter_none",
     "stream_interleave",
+    "stream_merge_sorted",
     "stream_peek",
     "stream_take_while",
     "stream_tee",

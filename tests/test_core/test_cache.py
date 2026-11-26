@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import threading
 import unittest
@@ -315,10 +316,8 @@ class TestAsyncTTLCache(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(compute(f"k{i}", data))
             await asyncio.sleep(0.001)
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
 
         #? Wait for all background producer tasks to finish
         await asyncio.sleep(0.1)
@@ -344,10 +343,8 @@ class TestAsyncTTLCache(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(flight.run("key", work))
         await asyncio.sleep(0.001)
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
 
         await asyncio.sleep(0.1)
         self.assertEqual(len(flight._tasks), 0)

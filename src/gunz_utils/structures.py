@@ -365,7 +365,7 @@ def top_k(
         raise TypeError("key must be callable or None")
     #? heapq.nlargest is O(n log k) and keeps a bounded heap instead of a
     #? full sort, which is the point of this helper.
-    return list(heapq.nlargest(k, items, key=key))
+    return list(heapq.nlargest(k, items, key=key))  # type: ignore[arg-type]
 
 
 def bottom_k(
@@ -394,7 +394,7 @@ def bottom_k(
         raise ValueError("k must be a non-negative integer")
     if key is not None and not callable(key):
         raise TypeError("key must be callable or None")
-    return list(heapq.nsmallest(k, items, key=key))
+    return list(heapq.nsmallest(k, items, key=key))  # type: ignore[arg-type]
 
 
 def stable_unique(
@@ -423,6 +423,8 @@ def stable_unique(
 __all__ = [
     "BiMap",
     "DeepDifference",
+    "DisjointSet",
+    "OrderedSet",
     "PriorityQueue",
     "RingBuffer",
     "bottom_k",
@@ -851,3 +853,107 @@ def freeze_structure(
         else:
             results.append(copy.deepcopy(item))
     return results[0]
+
+
+class DisjointSet(t.Generic[T]):
+    """Union-Find disjoint-set structure with path compression and union by rank."""
+
+    def __init__(self,
+        items: Iterable[T] = (),
+    ) -> None:
+        self._parent: dict[T, T] = {}
+        self._rank: dict[T, int] = {}
+        for item in items:
+            self.add(item)
+
+    def add(self,
+        item: T,
+    ) -> None:
+        """Register item as its own singleton set if not already present."""
+        if item not in self._parent:
+            self._parent[item] = item
+            self._rank[item] = 0
+
+    def find(self,
+        item: T,
+    ) -> T:
+        """Return canonical representative for item, creating singleton if absent."""
+        self.add(item)
+        root = item
+        while self._parent[root] != root:
+            root = self._parent[root]
+        curr = item
+        while curr != root:
+            nxt = self._parent[curr]
+            self._parent[curr] = root
+            curr = nxt
+        return root
+
+    def union(self,
+        a: T,
+        b: T,
+    ) -> bool:
+        """Merge sets containing a and b. Returns True if they were disjoint."""
+        ra = self.find(a)
+        rb = self.find(b)
+        if ra == rb:
+            return False
+        if self._rank[ra] < self._rank[rb]:
+            self._parent[ra] = rb
+        elif self._rank[ra] > self._rank[rb]:
+            self._parent[rb] = ra
+        else:
+            self._parent[rb] = ra
+            self._rank[ra] += 1
+        return True
+
+    def connected(self,
+        a: T,
+        b: T,
+    ) -> bool:
+        """Return True if a and b belong to the same set."""
+        return self.find(a) == self.find(b)
+
+
+class OrderedSet(t.Generic[T]):
+    """Insertion-ordered mutable set preserving first-seen order."""
+
+    def __init__(self,
+        items: Iterable[T] = (),
+    ) -> None:
+        self._data: dict[T, None] = dict.fromkeys(items)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __contains__(self,
+        item: object,
+    ) -> bool:
+        return item in self._data
+
+    def __iter__(self) -> t.Iterator[T]:
+        return iter(self._data)
+
+    def add(self,
+        item: T,
+    ) -> None:
+        self._data[item] = None
+
+    def discard(self,
+        item: T,
+    ) -> None:
+        self._data.pop(item, None)
+
+    def remove(self,
+        item: T,
+    ) -> None:
+        if item not in self._data:
+            raise KeyError(item)
+        del self._data[item]
+
+    def __eq__(self,
+        other: object,
+    ) -> bool:
+        if isinstance(other, OrderedSet):
+            return list(self._data) == list(other._data)
+        return NotImplemented

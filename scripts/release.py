@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import itertools
 import os
 import re
 import subprocess
@@ -184,7 +185,7 @@ def validate_fragment_text(
     lines = text.splitlines()
     setext_heading = any(
         previous.strip() and SETEXT_HEADING.fullmatch(line)
-        for previous, line in zip(lines, lines[1:], strict=False)
+        for previous, line in itertools.pairwise(lines)
     )
     if FRAGMENT_HEADING.search(text) or setext_heading:
         raise ReleaseError(

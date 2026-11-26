@@ -56,6 +56,12 @@ class LeaseToken:
         """Return True if current epoch time exceeds expiry."""
         return time.time() >= self.expiry_epoch
 
+    def is_expired_at(self,
+        now: float,
+    ) -> bool:
+        """Return True if ``now`` meets or exceeds ``expiry_epoch``."""
+        return now >= self.expiry_epoch
+
 
 @dataclass(frozen=True, slots=True)
 class LeaseTiming:
@@ -348,7 +354,35 @@ class LeaseHeartbeat:
                 self._task.result()
 
 
+class FencingTokenIssuer:
+    """Monotonic fencing-token generator guarding against stale lease holders."""
+
+    def __init__(self,
+        initial: int = 0,
+    ) -> None:
+        if isinstance(initial, bool) or not isinstance(initial, int) or initial < 0:
+            raise ValueError("initial token must be a non-negative integer")
+        self._counter = initial
+        self._highest_seen = initial
+        self._lock = asyncio.Lock()
+
+    def next_token(self) -> int:
+        """Issue next strictly increasing fencing token."""
+        self._counter += 1
+        return self._counter
+
+    def validate_and_advance(self,
+        token: int,
+    ) -> bool:
+        """Accept token only if >= highest seen; returns False for stale tokens."""
+        if token < self._highest_seen:
+            return False
+        self._highest_seen = token
+        return True
+
+
 __all__ = [
+    "FencingTokenIssuer",
     "LeaseHeartbeat",
     "LeaseLostError",
     "LeaseTiming",

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import os
 import sys
@@ -96,10 +97,8 @@ async def _settle(
         operation.cancel()
     done, _ = await asyncio.wait({operation}, timeout=0.3)
     assert operation in done, "controlled test task did not settle after finite EOF"
-    try:
+    with contextlib.suppress(BaseException):
         operation.result()
-    except BaseException:
-        pass
 
 
 def _install_stop(
@@ -413,9 +412,7 @@ def test_real_finite_child_timeout_reaps_process_and_closes_pipes(
                     process.kill()
                     await asyncio.wait_for(process.wait(), timeout=0.8)
             assert operation in done
-            try:
+            with contextlib.suppress(BaseException):
                 operation.result()
-            except BaseException:
-                pass
 
     asyncio.run(proof())

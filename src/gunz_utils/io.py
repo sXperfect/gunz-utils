@@ -56,11 +56,20 @@ def atomic_write(
     mkdir: bool = False,
     durable: bool = False,
     permissions: int | None = None,
+    reject_symlink: bool = False,
+    preserve_permissions: bool = False,
+    before_replace: Callable[[pathlib.Path], None] | None = None,
 ) -> None:
     """Atomically write text or bytes through a same-directory temporary file.
 
     When permissions is provided, the temporary file receives that mode before
     any content is written, and the mode is preserved by atomic replacement.
+    When ``preserve_permissions=True`` and ``permissions`` is None, an existing
+    regular file's permission bits are preserved on the temporary file.
+    When ``reject_symlink=True``, writing to a symbolic link raises ``OSError``.
+    When ``before_replace`` is supplied, it is invoked with ``Path(path)``
+    immediately before ``os.replace`` so callers can perform compare-and-swap
+    or TOCTOU verification; raising aborts and removes the temporary file.
 
     With ``durable=True`` the file is fsynced before replacement and the parent
     directory is fsynced afterwards. If that final directory fsync fails, the
@@ -73,6 +82,12 @@ def atomic_write(
         raise TypeError("mkdir must be bool")
     if not isinstance(durable, bool):
         raise TypeError("durable must be bool")
+    if not isinstance(reject_symlink, bool):
+        raise TypeError("reject_symlink must be bool")
+    if not isinstance(preserve_permissions, bool):
+        raise TypeError("preserve_permissions must be bool")
+    if before_replace is not None and not callable(before_replace):
+        raise TypeError("before_replace must be callable or None")
     if not isinstance(content, (str, bytes, bytearray, memoryview)):
         raise TypeError(
             f"content must be str or bytes-like, got {type(content).__name__}"
@@ -103,15 +118,24 @@ def atomic_write(
             )
 
     target = pathlib.Path(path)
+    if reject_symlink and target.is_symlink():
+        raise OSError(f"refusing to write symbolic link: {target}")
     if target.is_dir():
         raise IsADirectoryError(f"target path is an existing directory: {target}")
+
+    effective_permissions = permissions
+    if effective_permissions is None and preserve_permissions:
+        with contextlib.suppress(OSError):
+            existing_stat = target.lstat()
+            if stat.S_ISREG(existing_stat.st_mode):
+                effective_permissions = stat.S_IMODE(existing_stat.st_mode)
 
     if mkdir:
         #? Security (VULN-2026-002): when the target is owner-private,
         #? create missing parent directories with owner-private permissions too.
         private_target = (
-            permissions is not None
-            and (permissions & 0o077) == 0
+            effective_permissions is not None
+            and (effective_permissions & 0o077) == 0
         )
         dir_mode = 0o700 if private_target else 0o755
         target.parent.mkdir(parents=True, exist_ok=True, mode=dir_mode)
@@ -119,10 +143,16 @@ def atomic_write(
         raise FileNotFoundError(f"Parent directory does not exist: {target.parent}")
 
     write_payload: bytes | str
-    if is_binary and isinstance(content, (bytearray, memoryview)):
-        write_payload = bytes(memoryview(content).cast("B"))
-    else:
+    if is_binary and isinstance(content, (bytes, bytearray, memoryview)):
+        write_payload = (
+            content
+            if isinstance(content, bytes)
+            else bytes(memoryview(content).cast("B"))
+        )
+    elif isinstance(content, str):
         write_payload = content
+    else:
+        raise TypeError("content must be str or bytes-like")
 
     fd, tmp_path = tempfile.mkstemp(
         dir=str(target.parent),
@@ -130,10 +160,10 @@ def atomic_write(
         suffix=".tmp",
     )
     try:
-        if permissions is not None:
+        if effective_permissions is not None and hasattr(os, "fchmod"):
             os.fchmod(
                 fd,
-                permissions,
+                effective_permissions,
             )
         file_handle = os.fdopen(
             fd, mode, encoding=None if is_binary else encoding or "utf-8",
@@ -146,6 +176,8 @@ def atomic_write(
             if durable:
                 file.flush()
                 os.fsync(file.fileno())
+        if before_replace is not None:
+            before_replace(target)
         os.replace(tmp_path, target)
         if durable and hasattr(os, "O_DIRECTORY"):
             dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)

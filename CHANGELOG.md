@@ -10,6 +10,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Unreleased changes are collected as conflict-free fragments in `changes/`.
 Run `python scripts/release.py status` to inspect their release impact.
 
+## [1.18.0] — 2026-11-25
+
+### Security
+
+- The container image now declares its runtime user explicitly (`USER $MAMBA_USER`)
+  so the image never depends on the base image default, and gunz-style reports no
+  violation for the Dockerfile.
+
+### Added
+
+- Enhance `gunz_utils.io.atomic_write` with `reject_symlink`, `preserve_permissions`, and `before_replace` hooks; add `BaseStrEnum.parse`/`coerce`, `sentinels.omit_unset`/`merge_non_unset`, `cli_utils.sanitize_terminal_text`, and `gunz_utils.sqlite_cache.SQLiteKVCache`.
+
+- Implemented Wave 8 enhancements across security, algorithms, data structures, resilience, async/events, parsing/CLI, formatting/streaming, native acceleration helpers, repository contracts, and test tooling:
+  
+  - **Security & FS**: RFC 6962 leaf/node hashing in `MerkleTree`, real `ZLIB`/`BZIP2`/`XZ` streaming + bounded `extract_tar_bounded`, thread-safe `TemporaryDirectoryPool`, atomic parent-dir `os.fsync`, `follow_symlinks` guard in `safe_remove`, `kill_process_tree` timeout escalation, `stream_command_output` bounds, `reject_private_host`, and `redact_text`.
+  - **Algorithms & Structures**: AVL-balanced `IntervalTree` + interval algebra, `astar_search`/`bellman_ford`/`floyd_warshall`, `topological_sort(..., key=...)` + `to_mermaid`/`to_dot`, bitmask $O(V \cdot E)$ `transitive_reduction`, `graph_diameter(..., connected_only=...)`, `CountMinSketch` conservative update & error bounds, `HyperLogLog` serialization/LUT/`jaccard_estimate`, `MinHash.merge`, `MinHashLSH`, `DisjointSet`, `OrderedSet`, `BinarySearchTree`, and extended `BitSet`/`Trie`/`TreeNode`/`ChunkedMemoryStream`.
+  - **Resilience, Async & Events**: `WeightedLRUCache`, eviction callbacks/TTL clock injection, $O(1)$ deque `SlidingWindowLog`, `TokenBucketGroup`, `HedgedExecutor`, `AdaptiveConcurrencyLimiter`, `FencingTokenIssuer`, `StateMachine` async/wildcard/`to_mermaid`, `EventBus` wildcards/priorities/weakrefs, `AsyncBoundedQueue`, `AsyncValueEvent`, and `BoundedWorkerPool`.
+  - **Parsing, Text, Streaming & Tooling**: `SimpleArgParser` subparsers/env/choices/append/`--`, RFC 6902 `to_json_patch`/`apply_json_patch`, nested `validate_constraints`, `CoercionRegistry` generic hints & `MultiCoercionError`, master-regex `RegexTokenizer` + `TokenStream` + brace globs, ANSI/CJK-aware `format_table`/`visible_width`, banded `levenshtein_distance`, `stream_batch` intervals/`async_stream_batch`/`stream_merge_sorted`/`stream_dedupe_consecutive`, blocking `AsyncStreamBuffer`, `PoolStats`, `SlidingByteBuffer` delimiter helpers, native `_accel.c` kernels, static import-cycle/export contract tests, and `scripts/run_tests.py` `ids=`/`caplog`/`tmp_path_factory`/`--json-report`.
+
+- Added 100 comprehensive improvements across core, async, config, limits, security, benchmarks, native acceleration, and testing subsystems, including `encode_uvarints`, `encode_zigzags`, `spearman_rank_correlation`, `cosine_similarity`, `ewma`, `SummaryStats.iqr`, `deep_pop`, `windowed`, `env_int`/`env_float`/`env_list`, `is_valid_uuid`, `is_safe_relative_path`, `ContentAddressedStore.__contains__`, `load_run_directory`, and AST caching in static test contracts.
+
+- Extended `resolve_project_root` (both the gitpython and stdlib backends): added a `subpaths` argument for injecting additional root subdirectories into `sys.path`, alongside the existing `src` convenience flag. Both `src` and `subpaths` are given higher import priority than the root.
+
+- Added `setup_notebook`, a Jupyter notebook bootstrap helper that resolves the project root, injects the root and `src` (plus optional subpaths) into `sys.path`, and optionally enables IPython `%autoreload`. Exported from `gunz_utils` and available as `gunz_utils.notebook.setup_notebook`.
+
+- Added 100 comprehensive improvements across cache, workflow DAGs, experiments, formatting, hashing, filesystem, I/O, plugin loading, serialization, retries, streaming, signal handling, spec coercion, text processing, upstreams, subprocesses, enums, sentinels, stdlib extensions, content-addressed storage, and the benchmarking suite.
+
+- Added Wave 4 suite of 100 comprehensive improvements across timing/stopwatch, time utils, buffers, collections, data structures (PriorityQueue, BiMap), nested mappings, layered configuration, parsing, concurrency & worker pools, execution context, rate limiting, leases, resilience (CircuitBreaker, Bulkhead), network & URI safety, security, notebooks, sampling, fault injection, diagnostics, statistics, semantic versioning, and testkit.
+
+- Added Wave 5 suite of 100 additions, improvements, and fixes across string distance metrics (Levenshtein, Damerau-Levenshtein, Jaro-Winkler, Hamming) and casing transformations; ANSI-aware terminal formatting, progress bars, and hex dumps; fast hashing (MurmurHash3, FNV-1a, rolling polynomial, Merkle tree); streaming pipelines (windowed, batching, interleaving, async stream buffers and delimited readers); production filesystem helpers and advisory file locking; directed acyclic graph analysis (topological sort, cycle detection, parallel levels, critical path, transitive reduction); pub-sub event bus, async events, observers, debounce and throttle decorators; cache eviction policies (LFU, FIFO, TTL), benchmark regression detection, and spec constraint validation.
+
+- Added Wave 6 suite of 100 additions, improvements, and fixes across pure-Python numerical primitives (vector norms, normalization, cosine similarity, lerp, smoothstep, Miller-Rabin primality, prime factorization, powerset); declarative finite state machines with transition guards, history logs, and lifecycle callbacks; hierarchical deep diffing, patching, and inversion; prefix trees (Trie) with autocomplete and longest common prefix; advanced rate limiting algorithms (LeakyBucket acquire, SlidingWindowLog, BurstTokenBucket, and decorators); general graph algorithms (Dijkstra, Tarjan SCC, Kruskal MST, bipartite check, graph diameter, Eulerian path); compression magic-byte detection and zip-bomb bounded decompression; and asynchronous flow control (concurrency-bounded gather, async timeouts, exponential backoff retries, throttling, debouncing, and barriers).
+
+- Added Wave 7 suite of 100 additions, improvements, and fixes across probabilistic data structures (HyperLogLog cardinality estimator, CountMinSketch frequency estimator, CountingBloomFilter with element deletion, MinHash Jaccard similarity); range queries and interval trees with augmented AVL overlap search; arbitrary-length bitsets with limb storage and bitwise algebra; lexical tokenizers with line/column tracking, cursor-based string scanners, and glob-to-regex converters; generic n-ary trees with lowest common ancestor (LCA), tree height, and traversals; subprocess bounded execution, streaming command output with timestamps, executable path locators, and port allocators; dynamic schema coercion with custom type registries and error formatting; memory chunk pools, sliding byte buffers, and chunked non-contiguous memory streams; lightweight zero-dependency CLI argument parser (SimpleArgParser); and benchmark export matrices (CSV, JSON, ASCII table).
+
+### Fixed
+
+- Strengthened C native accelerator bounds checks and introselect median-absolute-deviation, sanitized Windows and Unix path edge-cases, enhanced async circuit breaker and concurrency cancellation safety, and significantly optimized test execution speed with zero-dependency standalone test runner.
+
+- Stop bounded async helpers from pulling unscheduled lazy work during failure cleanup. Observe completed sibling tasks when iteration fails or closes, drain cooperative cleanup across repeated cancellation, and preserve original worker and invalid-coroutine errors.
+
+- Drain sibling tasks and close unused coroutines in `gather_with_concurrency` on
+  failure or cancellation; fix throttling at clock startup and after failed calls;
+  repair exception suppression during signal, process, lease and benchmark cleanup;
+  stabilize vector normalization, norms, cosine similarity and dot-product summation;
+  fix process RSS integration; restore package-wide typing, test isolation and
+  strict API documentation; repair source layout and lint findings without changing
+  the core dependency or export boundaries; restore native extension compilation
+  and make the documented verification entry point executable.
+
+- Hardened security, resource cleanup, and numeric domain validation across `compression`, `streaming.AsyncDelimitedReader`, `fs.copy_file_atomic`, `memory.MemoryChunkPool`, `subprocess.stream_command_output`, `tokenizer.RegexTokenizer`, `async_utils`, `events.throttle`, `diff.patch_dict`, `intervals.IntervalTree`, `cli_utils.SimpleArgParser`, `coercion`, `dag`, `graph`, `cache.TTLCache`, `rate_limit`, `bitset.BitSet`, and `probabilistic`; unified `spec.CoercionError` and `typed_config.parse_bool`; fixed `scripts/run_tests.py` sequence approximation matching; reorganized 48 wave test files into domain subdirectories under `tests/test_core/`; and inventoried Wave 5–7 algorithms in `docs/audits/algorithm-registry.md`.
+
+- Hardening, native kernel wiring, API documentation, and contract improvements:
+  
+  - Wired `murmurhash3_32`, `fnv1a_64` (`hashing.py`), `levenshtein_distance` (`text.py`), and `has_native_accel` / `native_accel_status` (`diagnostics.py`), and added `fnv1a_32` to `native/src/_accel.c`.
+  - Preserved `asyncio.CancelledError` in `dag.py` rollback shielding, made `SimpleArgParser` help output/exit configurable, added `StateMachine` injectable `clock` & bounded `max_history`, added `LeaseRecord.is_expired_at`, and added `AsyncBoundedQueue.close()` + `AsyncQueueClosed`.
+  - Documented `gunz_utils.sqlite_cache` and all 29 `gunz_utils.benchmark.*` submodules in `docs/source/api.rst`, pinned `docs` optional dependency floors in `pyproject.toml`, and added foundation/API-coverage contract tests.
+
 ## [1.17.5] — 2026-10-18
 
 ### Performance

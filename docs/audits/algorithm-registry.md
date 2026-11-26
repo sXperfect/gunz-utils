@@ -668,3 +668,90 @@ boundary, and adversarial test coverage:
   non-negative timeouts, cancellation propagation, and TimeoutError semantics in
   `test_foundation_more.py`.
 
+
+## Wave 5–7 & Phase 1 Hardening Algorithm Inventory — 2026-11-18 (A3)
+
+Inventory and focused adversarial verification of algorithmic families introduced in
+Waves 5–7 and hardened in Phase 1. Evidence level is **A3** (unit + adversarial
+regression tests executed via `python3 scripts/run_tests.py`; full Ruff/mypy/Sphinx
+aggregate gate not claimed on this environment):
+
+- **ALG-093 (`probabilistic.HyperLogLog`, `CountMinSketch`, `CountingBloomFilter`, `MinHash`):**
+  Precision $p \in [4, 16]$ ($m = 2^p$ registers), type-tagged `_encode_item` hashing
+  preventing cross-type collisions (`1` vs `"1"`), exact `w == 0` rank (`64 - p + 1`),
+  non-negative sketch counts, and arbitrary-precision counters avoiding 8-bit saturation
+  corruption in `tests/test_core/algorithms/test_probabilistic.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-094 (`intervals.Interval`, `IntervalTree`):** Half-open $[start, end)$ intervals
+  rejecting boolean and `NaN` endpoints; direct tree traversal in `find_containing`
+  without epsilon-addition precision loss on large Unix timestamps in
+  `tests/test_core/algorithms/test_intervals_bitset.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-095 (`bitset.BitSet`):** Arbitrary-length 64-bit limb storage, $O(n/64)$ bitwise
+  algebra (`&`, `|`, `^`, `~`) masking unused trailing bits, `popcount()`, byte
+  round-trips, and value equality (`__eq__`) in
+  `tests/test_core/algorithms/test_intervals_bitset.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-096 (`graph.dijkstra`, `strongly_connected_components`, `minimum_spanning_tree`, `is_bipartite`, `eulerian_path`):**
+  Finite non-negative edge weight validation (rejecting `bool`/`NaN`/`inf`/negative) in
+  Dijkstra, Tarjan's $O(V + E)$ SCC, Kruskal's Union-Find MST, and 2-coloring BFS in
+  `tests/test_core/algorithms/test_graph.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-097 (`dag.topological_sort`, `critical_path`, `transitive_reduction`, `parallel_levels`):**
+  Deterministic topological ordering independent of `PYTHONHASHSEED`, cycle rejection
+  (`CycleError`), and finite numeric node-weight validation in `critical_path` in
+  `tests/test_core/algorithms/test_dag_ext.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-098 (`trie.Trie`, `trees.TreeNode`, `lowest_common_ancestor`):** Prefix tree
+  insertion/search/deletion with dead-branch pruning and $O(h)$ identity-hashed LCA on
+  n-ary trees in `tests/test_core/algorithms/test_trie.py` and
+  `tests/test_core/algorithms/test_trees.py`.
+- **ALG-099 (`diff.deep_diff`, `patch_dict`, `invert_diff`):** Recursive mapping/sequence
+  diffing distinguishing `bool` from `int`, reverse-index list deletion during patching,
+  and invertible patches in `tests/test_core/data_structures/test_diff_patching.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-100 (`compression.decompress_bounded`, `decompress_stream`, `detect_compression_format`):**
+  Magic-byte format detection, incremental chunked decompression enforcing `max_bytes`
+  (including `max_bytes=0`) without full-stream buffering in
+  `tests/test_core/fs_io/test_compression.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-101 (`hashing.murmurhash3_32`, `fnv1a_32`, `fnv1a_64`, `RollingHash`, `MerkleTree`):**
+  $O(1)$ sliding polynomial rolling hash and Merkle inclusion proof verification in
+  `tests/test_core/fs_io/test_hashing_rolling_merkle.py`.
+- **ALG-102 (`text.levenshtein_distance`, `damerau_levenshtein_distance`, `jaro_winkler_similarity`, `hamming_distance`):**
+  Bounded edit-distance metrics in `tests/test_core/text_formatting/test_text_metrics.py`.
+- **ALG-103 (`rate_limit.LeakyBucket`, `SlidingWindowLog`, `BurstTokenBucket`, `cache.FIFOCache`, `LFUCache`, `TTLCache`):**
+  Finite non-boolean bounds validation, $O(1)$ LFU frequency buckets, and TTL eviction in
+  `tests/test_core/resilience/test_rate_limit_ext.py`,
+  `tests/test_core/resilience/test_cache_and_benchmarks.py`, and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-104 (`async_utils.async_first_completed`, `AsyncBarrier`, `AsyncPeriodicTask`):**
+  Deterministic sibling task cancellation/draining, cancellation-safe reusable barrier
+  generations, and observable periodic error reporting in
+  `tests/test_core/async_concurrency/test_async_flow.py` and
+  `tests/test_core/test_phase1_hardening_regressions.py`.
+- **ALG-105 (`intervals.IntervalTree` AVL, `merge_overlapping`, `interval_gaps`, `subtract_interval`):**
+  Self-balancing AVL rotations preserving $O(\log n + k)$ interval queries across ordered
+  insertions/deletions in `tests/test_core/algorithms/test_graph_and_interval_algorithms.py`.
+- **ALG-106 (`graph.astar_search`, `bellman_ford`, `floyd_warshall`, `graph_diameter`):**
+  Non-negative heuristic A*, negative-edge/negative-cycle-detecting Bellman-Ford, all-pairs
+  Floyd-Warshall, and `connected_only` diameter bounds in
+  `tests/test_core/algorithms/test_graph_and_interval_algorithms.py` and
+  `tests/test_core/algorithms/test_hashing_probabilistic_native.py`.
+- **ALG-107 (`dag.transitive_reduction`, `topological_sort(..., key=...)`):**
+  $O(V \cdot E)$ bitmask reachability DP for transitive reduction and heap-ordered
+  priority topological sort in
+  `tests/test_core/algorithms/test_graph_and_interval_algorithms.py` and
+  `tests/test_core/algorithms/test_hashing_probabilistic_native.py`.
+- **ALG-108 (`probabilistic.CountMinSketch`, `HyperLogLog`, `MinHash.merge`, `MinHashLSH`):**
+  Conservative sketch update + PAC error-bound sizing, HLL binary round-trip/LUT/Jaccard,
+  and banded MinHash LSH in `tests/test_core/algorithms/test_graph_and_interval_algorithms.py`,
+  `tests/test_core/data_structures/test_structures_and_lsh.py`, and
+  `tests/test_core/algorithms/test_hashing_probabilistic_native.py`.
+- **ALG-109 (`hashing.MerkleTree` RFC 6962, `text.levenshtein_distance` banded, `diff.to_json_patch`/`apply_json_patch`):**
+  Domain-separated `0x00`/`0x01` Merkle hashing against second-preimage attacks, banded
+  $O(\min(m, n))$ edit distance, and RFC 6902 patch round-trips in
+  `tests/test_core/fs_io/test_security_and_tar_guards.py`,
+  `tests/test_core/text_formatting/test_formatting_text_streaming.py`, and
+  `tests/test_core/fs_io/test_fuzz_and_fault_injection.py`.
+

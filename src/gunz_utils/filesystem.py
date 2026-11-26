@@ -1,4 +1,4 @@
-"""Canonical filesystem utilities and advisory locking (alias for gunz_utils.fs)."""
+"""Compatibility facade for :mod:`gunz_utils.fs` (canonical filesystem namespace)."""
 
 # =============================================================================
 # STANDARD LIBRARY IMPORTS

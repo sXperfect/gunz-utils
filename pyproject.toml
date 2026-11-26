@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gunz-utils"
-version = "1.17.5"
+version = "1.18.0"
 description = "Dependency-free Python utility primitives for reliable, reusable systems"
 license = "BSD-3-Clause-Clear"
 license-files = ["LICENSE.md"]
@@ -39,10 +39,10 @@ all = [
     "loguru>=0.7.0",
 ]
 docs = [
-    "sphinx",
-    "myst-parser",
-    "sphinx-autodoc-typehints",
-    "sphinx_rtd_theme",
+    "sphinx>=7.0",
+    "myst-parser>=2.0",
+    "sphinx-autodoc-typehints>=2.0",
+    "sphinx_rtd_theme>=2.0",
 ]
 
 [project.urls]

@@ -15,6 +15,11 @@ from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any, TypeVar
 
+# =============================================================================
+# LOCAL APPLICATION IMPORTS
+# =============================================================================
+from .async_utils import cancel_and_wait
+
 T = TypeVar("T")
 
 _breaker_context: ContextVar[dict[int, tuple[bool, int]] | None] = ContextVar(
@@ -502,11 +507,98 @@ class Bulkhead:
             self._semaphore.release()
 
 
+class HedgedExecutor:
+    """Issue a backup hedged coroutine if primary exceeds hedge_delay."""
+
+    def __init__(self,
+        hedge_delay: float = 0.05,
+    ) -> None:
+        if (
+            isinstance(hedge_delay, bool)
+            or not isinstance(hedge_delay, (int, float))
+            or not math.isfinite(float(hedge_delay))
+            or hedge_delay < 0
+        ):
+            raise ValueError("hedge_delay must be a finite non-negative number")
+        self.hedge_delay = float(hedge_delay)
+
+    async def run(self,
+        factory: Callable[[], Any],
+    ) -> Any:
+        """Run factory() and launch a backup factory() if hedge_delay elapses first."""
+        primary = asyncio.create_task(factory())
+        try:
+            done, _ = await asyncio.wait({primary}, timeout=self.hedge_delay)
+            if primary in done:
+                return primary.result()
+            backup = asyncio.create_task(factory())
+            try:
+                done_both, pending = await asyncio.wait(
+                    {primary, backup},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if pending:
+                    await cancel_and_wait(*pending)
+                winner = next(iter(done_both))
+                return winner.result()
+            except BaseException:
+                await cancel_and_wait(primary, backup)
+                raise
+        except BaseException:
+            await cancel_and_wait(primary)
+            raise
+
+
+class AdaptiveConcurrencyLimiter:
+    """AIMD (Additive Increase, Multiplicative Decrease) concurrency controller."""
+
+    def __init__(self,
+        initial_limit: int = 8,
+        min_limit: int = 1,
+        max_limit: int = 64,
+    ) -> None:
+        if min_limit < 1 or initial_limit < min_limit or max_limit < initial_limit:
+            raise ValueError("invalid AIMD concurrency bounds")
+        self._limit = float(initial_limit)
+        self.min_limit = min_limit
+        self.max_limit = max_limit
+        self._inflight = 0
+        self._lock = threading.Lock()
+
+    @property
+    def limit(self) -> int:
+        with self._lock:
+            return int(self._limit)
+
+    def try_acquire(self) -> bool:
+        with self._lock:
+            if self._inflight >= int(self._limit):
+                return False
+            self._inflight += 1
+            return True
+
+    def release(self,
+        *,
+        success: bool = True,
+    ) -> int:
+        """Release slot and adjust limit via AIMD based on outcome."""
+        with self._lock:
+            if self._inflight > 0:
+                self._inflight -= 1
+            if success:
+                self._limit = min(float(self.max_limit), self._limit + 1.0)
+            else:
+                self._limit = max(float(self.min_limit), self._limit * 0.5)
+            return int(self._limit)
+
+
 __all__ = [
+    "AdaptiveConcurrencyLimiter",
     "AsyncBulkhead",
     "AsyncCircuitBreaker",
     "Bulkhead",
     "CircuitBreaker",
     "CircuitOpenError",
     "CircuitState",
+    "HedgedExecutor",
 ]

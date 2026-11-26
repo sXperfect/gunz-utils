@@ -19,88 +19,136 @@ __license__ = "Clear BSD"
 # =============================================================================
 # STANDARD LIBRARY IMPORTS
 # =============================================================================
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, TypeVar
 
 # =============================================================================
 # LOCAL APPLICATION IMPORTS
 # =============================================================================
+from .coercion import CoercionError
 from .sentinels import UNSET
 
 T = TypeVar("T")
 
 
-class CoercionError(ValueError):
-    """Raised when spec coercion fails."""
-
-
 def validate_constraints(
     schema: Mapping[str, Any],
     data: Mapping[str, Any],
+    *,
+    _prefix: str = "",
 ) -> list[str]:
-    """Validate a dictionary against a constraint schema.
-
-    Supported schema rules per field:
-    - ``type``: expected Python type or tuple of types
-    - ``required``: bool indicating whether field must be present
-    - ``min``: minimum numerical value (inclusive)
-    - ``max``: maximum numerical value (inclusive)
-    - ``min_len``: minimum length of sequence/string
-    - ``max_len``: maximum length of sequence/string
-    - ``allowed``: iterable of allowed values
-
-    Returns
-    -------
-    list[str]
-        List of validation error messages. Empty list indicates valid data.
-    """
+    """Validate a dictionary against a constraint schema (supports nested properties,
+    items, pattern, validator)."""
     errors: list[str] = []
 
     for field, rules in schema.items():
         if not isinstance(rules, Mapping):
             continue
+        fq_name = f"{_prefix}.{field}" if _prefix else str(field)
 
         is_required = rules.get("required", False)
         if field not in data or data[field] is None:
             if is_required:
-                errors.append(f"field '{field}' is required")
+                errors.append(f"field '{fq_name}' is required")
             continue
 
         val = data[field]
 
-        #? Type check
+        # ? Type check
         expected_type = rules.get("type")
         if expected_type is not None and not isinstance(val, expected_type):
             errors.append(
-                f"field '{field}' expected type "
-                    f"{expected_type}, got {type(val).__name__}"
+                f"field '{fq_name}' expected type "
+                f"{expected_type}, got {type(val).__name__}"
             )
             continue
 
-        #? Min / Max numeric value
+        # ? Min / Max numeric value (inclusive and exclusive)
         if "min" in rules and isinstance(val, (int, float)) and val < rules["min"]:
             errors.append(
-                f"field '{field}' ({val}) is less than minimum {rules['min']}")
+                f"field '{fq_name}' ({val}) is less than minimum {rules['min']}"
+            )
         if "max" in rules and isinstance(val, (int, float)) and val > rules["max"]:
-            errors.append(f"field '{field}' ({val}) exceeds maximum {rules['max']}")
-
-        #? Min / Max length
-        if "min_len" in rules and hasattr(
-    val, "__len__") and len(val) < rules["min_len"]:
+            errors.append(f"field '{fq_name}' ({val}) exceeds maximum {rules['max']}")
+        if (
+            "exclusive_min" in rules
+            and isinstance(val, (int, float))
+            and val <= rules["exclusive_min"]
+        ):
             errors.append(
-                f"field '{field}' length ({len(val)}) "
-                    f"is less than minimum {rules['min_len']}")
-        if "max_len" in rules and hasattr(
-    val, "__len__") and len(val) > rules["max_len"]:
+                f"field '{fq_name}' ({val}) must be > {rules['exclusive_min']}"
+            )
+        if (
+            "exclusive_max" in rules
+            and isinstance(val, (int, float))
+            and val >= rules["exclusive_max"]
+        ):
             errors.append(
-                f"field '{field}' length ({len(val)}) "
-                    f"exceeds maximum {rules['max_len']}")
+                f"field '{fq_name}' ({val}) must be < {rules['exclusive_max']}"
+            )
 
-        #? Allowed values
+        # ? Min / Max length
+        if (
+            "min_len" in rules
+            and hasattr(val, "__len__")
+            and len(val) < rules["min_len"]
+        ):
+            errors.append(
+                f"field '{fq_name}' length ({len(val)}) "
+                f"is less than minimum {rules['min_len']}"
+            )
+        if (
+            "max_len" in rules
+            and hasattr(val, "__len__")
+            and len(val) > rules["max_len"]
+        ):
+            errors.append(
+                f"field '{fq_name}' length ({len(val)}) "
+                f"exceeds maximum {rules['max_len']}"
+            )
+
+        # ? Regex pattern
+        if "pattern" in rules and isinstance(val, str):
+            if not re.search(rules["pattern"], val):
+                errors.append(
+                    f"field '{fq_name}' value {val!r} "
+                    f"does not match pattern {rules['pattern']!r}"
+                )
+
+        # ? Allowed values
         if "allowed" in rules and val not in rules["allowed"]:
             errors.append(
-                f"field '{field}' value {val!r} is not "
-                    f"in allowed set {rules['allowed']!r}")
+                f"field '{fq_name}' value {val!r} is not "
+                f"in allowed set {rules['allowed']!r}"
+            )
+
+        # ? Custom validator
+        if "validator" in rules and callable(rules["validator"]):
+            if not rules["validator"](val):
+                errors.append(f"field '{fq_name}' failed custom validator")
+
+        # ? Nested mapping properties
+        if "properties" in rules and isinstance(val, Mapping):
+            errors.extend(
+                validate_constraints(rules["properties"], val, _prefix=fq_name)
+            )
+
+        # ? Nested sequence items
+        if (
+            "items" in rules
+            and isinstance(val, (list, tuple))
+            and isinstance(rules["items"], Mapping)
+        ):
+            item_rule = rules["items"]
+            for idx, elem in enumerate(val):
+                errors.extend(
+                    validate_constraints(
+                        {f"[{idx}]": item_rule},
+                        {f"[{idx}]": elem},
+                        _prefix=fq_name,
+                    )
+                )
 
     return errors
 
@@ -156,11 +204,7 @@ def from_object_or_fields(
         raise TypeError(f"fields must be a Mapping, got {type(fields).__name__}")
     if not isinstance(allow_none, bool):
         raise TypeError("allow_none must be a bool")
-    provided = {
-        key: item
-        for key, item in fields.items()
-        if item is not UNSET
-    }
+    provided = {key: item for key, item in fields.items() if item is not UNSET}
     if value is not None and provided:
         raise ValueError(
             f"Supply either the {spec_cls.__name__} object or its individual "
@@ -216,7 +260,8 @@ def coerce_spec_sequence(
         raise TypeError(f"spec_cls must be a type, got {type(spec_cls).__name__}")
     if isinstance(items, (str, bytes, bytearray)):
         raise TypeError(
-            "items must be an iterable of specs or mappings, not string or bytes")
+            "items must be an iterable of specs or mappings, not string or bytes"
+        )
     coerced = []
     for item in items:
         if isinstance(item, spec_cls):

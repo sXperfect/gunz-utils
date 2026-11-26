@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -111,10 +112,8 @@ def _terminate(
         "strategy": "process-group" if os.name == "posix" else "tree"
     }
     if os.name == "posix":
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
     else:
         taskkill = shutil.which("taskkill")
         result["taskkill_available"] = taskkill is not None

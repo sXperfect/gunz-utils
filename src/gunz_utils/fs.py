@@ -15,6 +15,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -123,7 +124,7 @@ def _rename_directory_noreplace(
         target parameter.
     """
     if os.name == "nt":
-        #? Windows rename rejects an existing destination atomically.
+        # ? Windows rename rejects an existing destination atomically.
         os.rename(source, target)
         return
 
@@ -139,11 +140,14 @@ def _rename_directory_noreplace(
         if function is None:
             raise NotImplementedError("atomic no-replace rename is unavailable")
         function.argtypes = [
-            ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
             ctypes.c_uint,
         ]
         function.restype = ctypes.c_int
-        #? AT_FDCWD = -100; RENAME_NOREPLACE = 1.
+        # ? AT_FDCWD = -100; RENAME_NOREPLACE = 1.
         result = function(-100, source_bytes, -100, target_bytes, 1)
     elif sys.platform == "darwin":
         function = getattr(library, "renamex_np", None)
@@ -151,7 +155,7 @@ def _rename_directory_noreplace(
             raise NotImplementedError("atomic no-replace rename is unavailable")
         function.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
         function.restype = ctypes.c_int
-        #? RENAME_EXCL = 0x00000004.
+        # ? RENAME_EXCL = 0x00000004.
         result = function(source_bytes, target_bytes, 4)
     else:
         raise NotImplementedError("atomic no-replace rename is unavailable")
@@ -180,8 +184,8 @@ def transactional_directory(
     staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{target.name}."))
     try:
         yield staging
-        #? Security (VULN-2026-010): reject pre-existing targets, including
-        #? symlinks, before publishing the staged directory.
+        # ? Security (VULN-2026-010): reject pre-existing targets, including
+        # ? symlinks, before publishing the staged directory.
         if target.is_symlink() or target.exists():
             raise FileExistsError(target)
         _rename_directory_noreplace(staging, target)
@@ -239,11 +243,7 @@ def advisory_file_lock(
         raise ValueError("timeout must be a non-negative finite number or None")
     if not isinstance(shared, bool):
         raise ValueError("shared must be a boolean")
-    if (
-        isinstance(mode, bool)
-        or not isinstance(mode, int)
-        or not 0 <= mode <= 0o7777
-    ):
+    if isinstance(mode, bool) or not isinstance(mode, int) or not 0 <= mode <= 0o7777:
         raise ValueError("mode must be an integer between 0 and 0o7777")
 
     target = Path(path)
@@ -291,9 +291,7 @@ def advisory_file_lock(
                 while True:
                     os.lseek(descriptor, 0, os.SEEK_SET)
                     try:
-                        windows_runtime.locking(
-                            descriptor, windows_runtime.LK_NBLCK, 1
-                        )
+                        windows_runtime.locking(descriptor, windows_runtime.LK_NBLCK, 1)
                         break
                     except OSError:
                         now = time.monotonic()
@@ -308,9 +306,7 @@ def advisory_file_lock(
             finally:
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 with contextlib.suppress(OSError):
-                    windows_runtime.locking(
-                        descriptor, windows_runtime.LK_UNLCK, 1
-                    )
+                    windows_runtime.locking(descriptor, windows_runtime.LK_UNLCK, 1)
         else:
             try:
                 import fcntl
@@ -466,9 +462,7 @@ def match_path_glob(
     if not pattern:
         return False
     normalized = Path(path)
-    path_parts = tuple(
-        part for part in normalized.parts if part and part != "/"
-    )
+    path_parts = tuple(part for part in normalized.parts if part and part != "/")
     return _match_path_parts(path_parts, pattern, anchored=anchored)
 
 
@@ -497,12 +491,10 @@ def matches_any_glob(
     if isinstance(patterns, (str, bytes, bytearray)):
         raise TypeError(
             f"patterns must be an iterable of pattern "
-                f"strings, not {type(patterns).__name__}"
+            f"strings, not {type(patterns).__name__}"
         )
     normalized = Path(path)
-    path_parts = tuple(
-        part for part in normalized.parts if part and part != "/"
-    )
+    path_parts = tuple(part for part in normalized.parts if part and part != "/")
     for pattern in patterns:
         if pattern and _match_path_parts(path_parts, pattern, anchored=anchored):
             return True
@@ -522,7 +514,7 @@ def _walk_files_iter(
     for current_dir, dir_names, file_names in os.walk(
         base, topdown=True, followlinks=follow_symlinks
     ):
-        #? Guard against symlink recursion cycles
+        # ? Guard against symlink recursion cycles
         if follow_symlinks:
             try:
                 cstat = os.stat(current_dir)
@@ -535,7 +527,7 @@ def _walk_files_iter(
                 dir_names.clear()
                 continue
 
-        #? Enforce max_depth bound
+        # ? Enforce max_depth bound
         curr_path = Path(current_dir)
         rel_current = curr_path.relative_to(base)
         current_depth = len(rel_current.parts)
@@ -544,11 +536,15 @@ def _walk_files_iter(
 
         dir_names.sort()
         dir_names[:] = [
-    d for d in dir_names if not (
-        exc_patterns and matches_any_glob(
-            rel_current /
-            d if current_depth > 0 else Path(d),
-             exc_patterns)) ]
+            d
+            for d in dir_names
+            if not (
+                exc_patterns
+                and matches_any_glob(
+                    rel_current / d if current_depth > 0 else Path(d), exc_patterns
+                )
+            )
+        ]
 
         file_names.sort()
         for f in file_names:
@@ -626,7 +622,7 @@ def walk_files(
     if isinstance(extensions, (str, bytes, bytearray)):
         raise TypeError(
             f"extensions must be an iterable of "
-                f"extensions, not {type(extensions).__name__}"
+            f"extensions, not {type(extensions).__name__}"
         )
 
     base = Path(root).resolve()
@@ -636,8 +632,7 @@ def walk_files(
     inc_patterns = tuple(include)
     exc_patterns = tuple(exclude)
     ext_set = tuple(
-        ext.lower() if ext.startswith(".") else f".{ext.lower()}"
-        for ext in extensions
+        ext.lower() if ext.startswith(".") else f".{ext.lower()}" for ext in extensions
     )
 
     return _walk_files_iter(
@@ -686,7 +681,7 @@ def tree_fingerprint(
     if isinstance(extensions, (str, bytes, bytearray)):
         raise TypeError(
             f"extensions must be an iterable of "
-                f"extensions, not {type(extensions).__name__}"
+            f"extensions, not {type(extensions).__name__}"
         )
     if algorithm not in SUPPORTED_ALGOS:
         allowed = sorted(SUPPORTED_ALGOS)
@@ -774,9 +769,13 @@ def is_file_locked(
 
 def safe_remove(
     path: str | Path,
+    *,
+    follow_symlinks: bool = True,
 ) -> bool:
     """Safely remove a file if it exists. Returns True if deleted, False if missing."""
     target = Path(path)
+    if not follow_symlinks and target.is_symlink():
+        raise ValueError(f"target path must not be a symlink: {target}")
     try:
         target.unlink()
         return True
@@ -829,19 +828,37 @@ def copy_file_atomic(
     source: str | Path,
     destination: str | Path,
 ) -> Path:
-    """Copy a file atomically via a temporary file in the destination directory."""
+    """Copy a file atomically via an exclusive temporary file in the destination
+    directory.
+    """
     src = Path(source)
     dst = Path(destination)
     if not src.is_file():
         raise FileNotFoundError(f"source file not found: {src}")
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    temp_dst = dst.parent / f".tmp_{dst.name}_{os.getpid()}_{time.time_ns()}"
+    if dst.is_symlink():
+        raise ValueError(f"destination path must not be a symlink: {dst}")
+    ensure_dir(dst.parent)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".tmp_{dst.name}_",
+        dir=dst.parent,
+    )
+    temp_dst = Path(temp_name)
     try:
-        shutil.copy2(src, temp_dst)
+        with os.fdopen(fd, "wb") as out_handle:
+            with src.open("rb") as in_handle:
+                shutil.copyfileobj(in_handle, out_handle)
+            out_handle.flush()
+            os.fsync(out_handle.fileno())
+        shutil.copystat(src, temp_dst)
         os.replace(temp_dst, dst)
-    except Exception:
-        if temp_dst.exists():
-            temp_dst.unlink(missing_ok=True)
+        if os.name == "posix":
+            dir_fd = os.open(dst.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    except BaseException:
+        temp_dst.unlink(missing_ok=True)
         raise
     return dst
 
@@ -864,11 +881,8 @@ def walk_directory(
     """Walk files and directories matching pattern with optional depth bounds."""
     depth = max_depth if recursive else (1 if max_depth is None else min(max_depth, 1))
     return walk_files(
-    base_dir,
-    include=(
-        pattern,
-        ) if pattern != "*" else (),
-         max_depth=depth)
+        base_dir, include=(pattern,) if pattern != "*" else (), max_depth=depth
+    )
 
 
 def find_files(
@@ -889,11 +903,8 @@ def find_files(
 
     ext_iter = extensions if extensions is not None else ()
     for p in walk_files(
-    base_dir,
-    include=(
-        pattern,
-        ) if pattern != "*" else (),
-         extensions=ext_iter):
+        base_dir, include=(pattern,) if pattern != "*" else (), extensions=ext_iter
+    ):
         sz = p.stat().st_size
         if min_size is not None and sz < min_size:
             continue
@@ -903,7 +914,7 @@ def find_files(
 
 
 class TemporaryDirectoryPool:
-    """Manages a pool of reusable temporary directories."""
+    """Thread-safe pool of reusable temporary directories."""
 
     def __init__(self,
         prefix: str = "tmp_pool_",
@@ -915,15 +926,17 @@ class TemporaryDirectoryPool:
         self.max_dirs = max_dirs
         self._pool: list[Path] = []
         self._all_created: list[Path] = []
+        self._lock = threading.Lock()
 
     @contextmanager
     def acquire(self) -> Iterator[Path]:
         """Acquire a temporary directory from the pool and return it on exit."""
-        if self._pool:
-            d = self._pool.pop()
-        else:
-            d = Path(tempfile.mkdtemp(prefix=self.prefix))
-            self._all_created.append(d)
+        with self._lock:
+            if self._pool:
+                d = self._pool.pop()
+            else:
+                d = Path(tempfile.mkdtemp(prefix=self.prefix))
+                self._all_created.append(d)
         d.mkdir(parents=True, exist_ok=True)
         try:
             yield d
@@ -933,20 +946,23 @@ class TemporaryDirectoryPool:
                     shutil.rmtree(item, ignore_errors=True)
                 else:
                     item.unlink(missing_ok=True)
-            if len(self._pool) < self.max_dirs:
-                self._pool.append(d)
-            else:
-                shutil.rmtree(d, ignore_errors=True)
-                if d in self._all_created:
-                    self._all_created.remove(d)
+            with self._lock:
+                if len(self._pool) < self.max_dirs:
+                    self._pool.append(d)
+                else:
+                    shutil.rmtree(d, ignore_errors=True)
+                    if d in self._all_created:
+                        self._all_created.remove(d)
 
     def cleanup(self) -> None:
         """Remove all created temporary directories in this pool."""
-        self._pool.clear()
-        for d in self._all_created:
+        with self._lock:
+            self._pool.clear()
+            dirs = list(self._all_created)
+            self._all_created.clear()
+        for d in dirs:
             if d.exists():
                 shutil.rmtree(d, ignore_errors=True)
-        self._all_created.clear()
 
     def __enter__(self) -> TemporaryDirectoryPool:
         return self

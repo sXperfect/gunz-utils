@@ -1,4 +1,5 @@
-"""Prefix tree (Trie) for fast prefix searching, autocompletion, and key-value indexing.
+"""Prefix tree (Trie) for fast prefix searching, autocompletion, and key-value
+indexing.
 """
 
 # =============================================================================
@@ -26,9 +27,18 @@ class TrieNode(Generic[T]):
 class Trie(Generic[T]):
     """Memory-efficient prefix tree for string indexing and autocomplete."""
 
-    def __init__(self) -> None:
+    def __init__(self,
+        *,
+        case_insensitive: bool = False,
+    ) -> None:
         self.root: TrieNode[T] = TrieNode()
         self._size: int = 0
+        self.case_insensitive = case_insensitive
+
+    def _norm(self,
+        key: str,
+    ) -> str:
+        return key.lower() if self.case_insensitive else key
 
     def __len__(self) -> int:
         """Return the number of stored keys in the trie."""
@@ -38,8 +48,8 @@ class Trie(Generic[T]):
         key: str,
     ) -> bool:
         """Return True if key exists in trie."""
-        return self.search(key) is not None or (self._find_node(
-            key) is not None and self._find_node(key).is_terminal)  # type: ignore[union-attr]
+        node = self._find_node(key)
+        return node is not None and node.is_terminal
 
     def clear(self) -> None:
         """Reset the trie to empty."""
@@ -53,6 +63,7 @@ class Trie(Generic[T]):
         """Insert a string key and optional associated value."""
         if not isinstance(key, str):
             raise TypeError(f"key must be a string, got {type(key).__name__}")
+        key = self._norm(key)
         curr = self.root
         for char in key:
             if char not in curr.children:
@@ -67,7 +78,7 @@ class Trie(Generic[T]):
         prefix: str,
     ) -> TrieNode[T] | None:
         curr = self.root
-        for char in prefix:
+        for char in self._norm(prefix):
             if char not in curr.children:
                 return None
             curr = curr.children[char]
@@ -94,11 +105,8 @@ class Trie(Generic[T]):
     ) -> list[str]:
         """Find all keys starting with prefix, optionally limited."""
         if limit is not None and (
-    isinstance(
-        limit,
-        bool) or not isinstance(
-            limit,
-             int) or limit < 0):
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+        ):
             raise ValueError("limit must be a non-negative integer or None")
         start_node = self._find_node(prefix)
         if start_node is None:
@@ -152,7 +160,7 @@ class Trie(Generic[T]):
         """Delete a key from the trie and prune dead nodes. Returns True if deleted."""
         stack: list[tuple[TrieNode[T], str]] = []
         curr = self.root
-        for char in key:
+        for char in self._norm(key):
             if char not in curr.children:
                 return False
             stack.append((curr, char))
@@ -165,7 +173,7 @@ class Trie(Generic[T]):
         curr.value = None
         self._size -= 1
 
-        #? Prune bottom-up
+        # ? Prune bottom-up
         if not curr.children:
             for parent, char in reversed(stack):
                 child = parent.children[char]
@@ -174,6 +182,79 @@ class Trie(Generic[T]):
                 else:
                     break
         return True
+
+    def longest_prefix_match(self,
+        text: str,
+    ) -> tuple[str, T | None] | None:
+        """Return (matched_prefix, value) for the longest stored key that prefixes
+        text.
+        """
+        curr = self.root
+        last_match: tuple[str, T | None] | None = (
+            ("", curr.value) if curr.is_terminal else None
+        )
+        normed = self._norm(text)
+        for idx, char in enumerate(normed):
+            if char not in curr.children:
+                break
+            curr = curr.children[char]
+            if curr.is_terminal:
+                last_match = (normed[: idx + 1], curr.value)
+        return last_match
+
+    def items(self) -> list[tuple[str, T | None]]:
+        """Return all stored (key, value) pairs in lexicographical order."""
+        return list(self.find_with_prefix("").items())
+
+    def fuzzy_search(self,
+        query: str,
+        max_distance: int = 1,
+    ) -> list[str]:
+        """Return all keys within Levenshtein edit distance <= max_distance of query."""
+        if max_distance < 0:
+            raise ValueError("max_distance must be non-negative")
+        target = self._norm(query)
+        results: list[str] = []
+        n = len(target)
+        init_row = list(range(n + 1))
+
+        def _dfs(
+            node: TrieNode[T],
+            prefix: list[str],
+            prev_row: list[int],
+        ) -> None:
+            if node.is_terminal and prev_row[n] <= max_distance:
+                results.append("".join(prefix))
+            for ch in sorted(node.children.keys()):
+                curr_row = [prev_row[0] + 1]
+                for col in range(1, n + 1):
+                    cost = 0 if target[col - 1] == ch else 1
+                    curr_row.append(
+                        min(
+                            curr_row[col - 1] + 1,
+                            prev_row[col] + 1,
+                            prev_row[col - 1] + cost,
+                        )
+                    )
+                if min(curr_row) <= max_distance:
+                    prefix.append(ch)
+                    _dfs(node.children[ch], prefix, curr_row)
+                    prefix.pop()
+
+        _dfs(self.root, [], init_row)
+        return results
+
+    @classmethod
+    def from_mapping(cls,
+        mapping: dict[str, T],
+        *,
+        case_insensitive: bool = False,
+    ) -> Trie[T]:
+        """Construct a Trie populated from a key-value mapping."""
+        trie: Trie[T] = cls(case_insensitive=case_insensitive)
+        for k, v in mapping.items():
+            trie.insert(k, v)
+        return trie
 
 
 def longest_common_prefix(
