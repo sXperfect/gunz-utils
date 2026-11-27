@@ -67,8 +67,10 @@ CATEGORY_BUMP = {
 BUMP_RANK = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-HEADING = re.compile(r"^## \[([^]\n]+)\](?:[^\n]*)$", re.MULTILINE)
+HEADING = re.compile(r"^## \[([^]\n]+)\]([^\n]*)$", re.MULTILINE)
+RELEASE_DATE_SUFFIX = re.compile(r"^\s*(?:—|--|-)\s*(\d{4}-\d{2}-\d{2})\s*$")
 FRAGMENT_HEADING = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|$)", re.MULTILINE)
+SUBHEADING = re.compile(r"^ {0,3}#{3,6}[ \t]+")
 SETEXT_HEADING = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 CONFLICT = re.compile(r"^(?:<{7}|={7}|>{7})(?:\s|$)", re.MULTILINE)
 UNRELEASED_NOTE = (
@@ -229,20 +231,45 @@ def changelog_errors(
 ) -> list[str]:
     """Validate complete changelog contents against their project version."""
     errors: list[str] = []
-    headings = [match[1] for match in HEADING.finditer(text)]
+    matches = list(HEADING.finditer(text))
+    headings = [match[1] for match in matches]
     if not headings or headings[0] != "Unreleased":
         errors.append("CHANGELOG.md must start with a [Unreleased] section")
     if len(headings) != len(set(headings)):
         errors.append("duplicate CHANGELOG.md version heading")
-    for value in headings:
-        if value != "Unreleased":
-            try:
-                version = SemVer.parse(value)
-            except ReleaseError as exc:
-                errors.append(str(exc))
+    previous_version: SemVer | None = None
+    for match in matches:
+        value = match[1]
+        suffix = match[2]
+        if value == "Unreleased":
+            continue
+        try:
+            version = SemVer.parse(value)
+        except ReleaseError as exc:
+            errors.append(str(exc))
+            continue
+        if version > current:
+            errors.append(f"changelog version {value} is newer than {current}")
+        if previous_version is not None and version >= previous_version:
+            errors.append(
+                "CHANGELOG.md versions must be in strictly descending order: "
+                f"{value} follows {previous_version}"
+            )
+        previous_version = version
+        if suffix.strip():
+            date_match = RELEASE_DATE_SUFFIX.fullmatch(suffix)
+            if date_match is None:
+                errors.append(
+                    f"invalid release heading date format for {value}: "
+                    f"{suffix.strip()!r}"
+                )
             else:
-                if version > current:
-                    errors.append(f"changelog version {value} is newer than {current}")
+                try:
+                    dt.date.fromisoformat(date_match[1])
+                except ValueError:
+                    errors.append(
+                        f"invalid calendar date for release {value}: {date_match[1]}"
+                    )
     if CONFLICT.search(text):
         errors.append("CHANGELOG.md contains unresolved conflict markers")
     return errors
@@ -532,9 +559,34 @@ class ReleaseRepo:
         if not base:
             raise ReleaseError("check-fragment requires a --base revision")
         text = self._git(
-            "diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD"
+            "diff", "--name-only", "--diff-filter=ACDMR", f"{base}...HEAD"
         )
         return [line for line in text.splitlines() if line]
+
+    def _is_prepared_release_branch(self,
+        base: str,
+        changed: list[str],
+    ) -> bool:
+        """Return True when the branch already consolidated fragments into a release."""
+        if "CHANGELOG.md" not in changed or "pyproject.toml" not in changed:
+            return False
+        try:
+            if self.fragments():
+                return False
+            current = self.current_version()
+            headings = [
+                match[1]
+                for match in HEADING.finditer(
+                    self.changelog.read_text(encoding="utf-8")
+                )
+            ]
+            if len(headings) < 2 or headings[1] != str(current):
+                return False
+            base_pyproject = self._git("show", f"{base}:pyproject.toml")
+            base_version = project_version(base_pyproject)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return False
+        return current > base_version
 
     def check_fragment(self,
         base: str,
@@ -560,7 +612,7 @@ class ReleaseRepo:
             and path.endswith(".md")
             and Path(path).name != "README.md"
         ]
-        if not added_fragments:
+        if not added_fragments and not self._is_prepared_release_branch(base, changed):
             errors.append(
                 "source changes under src/ without a changelog fragment; add "
                 "one under changes/ (internal-only changes may use the "
@@ -615,25 +667,49 @@ class ReleaseRepo:
         return self.report(status=True)
 
     @staticmethod
+    def _format_entry(
+        text: str,
+    ) -> str:
+        """Format one fragment body without corrupting subheadings or blank lines."""
+        lines = text.splitlines()
+        if not lines:
+            return ""
+        if SUBHEADING.match(lines[0]) or lines[0].startswith("- "):
+            return "\n".join(
+                "" if not line.strip() else line for line in lines
+            )
+        if lines[0].startswith("* "):
+            first = "- " + lines[0][2:]
+            rest = ["" if not line.strip() else line for line in lines[1:]]
+            return "\n".join([first, *rest])
+        continuation = [
+            "" if not line.strip() else f"  {line}" for line in lines[1:]
+        ]
+        return "\n".join([f"- {lines[0]}", *continuation])
+
+    @staticmethod
     def render(
         fragments: list[Fragment],
     ) -> str:
         """Render deterministic public notes; consume internal entries silently."""
         grouped: dict[str, list[str]] = defaultdict(list)
         for fragment in fragments:
-            lines = fragment.text.splitlines()
-            entry = (
-                fragment.text
-                if fragment.text.startswith("- ")
-                else ("- " + lines[0] + "".join(f"\n  {line}" for line in lines[1:]))
-            )
-            grouped[fragment.category].append(entry)
+            grouped[fragment.category].append(ReleaseRepo._format_entry(fragment.text))
         sections = []
         for category in CATEGORY_ORDER:
-            if category != "internal" and grouped[category]:
+            entries = grouped[category]
+            if category != "internal" and entries:
+                separator = (
+                    "\n"
+                    if all(
+                        "\n" not in entry and not SUBHEADING.match(entry)
+                        for entry in entries
+                    )
+                    else "\n\n"
+                )
                 sections.append(
                     f"### {CATEGORY_TITLES[category]}\n\n"
-                    + "\n\n".join(grouped[category])
+                    + separator.join(entries)
                 )
         fallback = (
             "### Internal\n\n"
@@ -687,6 +763,8 @@ class ReleaseRepo:
         target_text: str = "auto",
         *,
         dry_run: bool = False,
+        allow_major: bool = False,
+        release_date: dt.date | None = None,
     ) -> int:
         """Validate and prepare local release files; never commit, tag, or push."""
         if self.report():
@@ -702,6 +780,17 @@ class ReleaseRepo:
                 f"{target} is too small for {required_bump(fragments)} changes; "
                 f"minimum allowed target is {minimum}"
             )
+        if (
+            target_text == "auto"
+            and current.major == 0
+            and target.major >= 1
+            and not allow_major
+            and not dry_run
+        ):
+            raise ReleaseError(
+                f"auto bump from {current} to {target} crosses 1.0.0; "
+                "pass --allow-major or specify the target version explicitly"
+            )
         old_changelog = self.changelog.read_text(encoding="utf-8")
         headings = list(HEADING.finditer(old_changelog))
         if any(match[1] == str(target) for match in headings):
@@ -716,8 +805,9 @@ class ReleaseRepo:
         notes = (
             "\n\n".join(part for part in (manual_notes, rendered_body) if part)
         )
+        effective_date = release_date or dt.date.today()
         release_text = (
-            f"## [{target}] — {dt.date.today().isoformat()}\n\n"
+            f"## [{target}] — {effective_date.isoformat()}\n\n"
             f"{notes}\n\n"
         )
         updated = {
@@ -743,7 +833,7 @@ class ReleaseRepo:
                 print(f"  - {frag.path.name}")
             print("\n[DRY-RUN] Proposed CHANGELOG.md addition:")
             print("-" * 60)
-            print(f"## [{target}] — {dt.date.today().isoformat()}\n\n{notes}")
+            print(f"## [{target}] — {effective_date.isoformat()}\n\n{notes}")
             print("-" * 60)
             print("[DRY-RUN] No files modified and no fragments deleted.")
             return 0
@@ -925,6 +1015,15 @@ def main(
     prepare = sub.add_parser("prepare")
     prepare.add_argument("version", nargs="?", default="auto")
     prepare.add_argument("--dry-run", action="store_true")
+    prepare.add_argument(
+        "--allow-major",
+        action="store_true",
+        help="allow auto bump from 0.x to 1.0.0",
+    )
+    prepare.add_argument(
+        "--date",
+        help="override release heading date (YYYY-MM-DD)",
+    )
     new = sub.add_parser("new")
     new.add_argument("--id")
     new.add_argument("-c", "--category", required=True, choices=CATEGORY_ORDER)
@@ -939,7 +1038,20 @@ def main(
         if args.command in ("check", "status"):
             return repo.report(status=args.command == "status")
         if args.command == "prepare":
-            return repo.prepare(args.version, dry_run=args.dry_run)
+            parsed_date: dt.date | None = None
+            if args.date is not None:
+                try:
+                    parsed_date = dt.date.fromisoformat(args.date)
+                except ValueError as exc:
+                    raise ReleaseError(
+                        f"invalid --date {args.date!r}; expected YYYY-MM-DD"
+                    ) from exc
+            return repo.prepare(
+                args.version,
+                dry_run=args.dry_run,
+                allow_major=args.allow_major,
+                release_date=parsed_date,
+            )
         if args.command == "new":
             return repo.new(args.id, args.category, args.message)
         if args.command == "check-fragment":
