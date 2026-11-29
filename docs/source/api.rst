@@ -48,6 +48,11 @@ These modules have no third-party runtime dependencies.
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: gunz_utils.health
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. automodule:: gunz_utils.io
    :members:
    :undoc-members:
