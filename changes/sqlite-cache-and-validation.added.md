@@ -1,4 +1,4 @@
-# SQLite cache and validation primitives
+### SQLite cache and validation primitives
 
 Add an optional SQLite-backed cache (`src/gunz_utils/sqlite_cache.py`) for
 persistent content/result caching and a shared input-validation helper
