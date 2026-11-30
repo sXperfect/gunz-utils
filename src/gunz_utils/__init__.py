@@ -44,7 +44,6 @@ from .hashing import (
     file_hash,
     short_hash,
 )
-from .health import HealthStatus
 from .identifiers import deterministic_id, is_valid_uuid, new_id, short_id
 from .io import atomic_write
 from .iteration import batched, chunked, first, flatten, windowed
@@ -109,6 +108,7 @@ __version__ = _resolve_package_version()
 
 _LAZY: dict[str, str] = {
     "GunzBaseModel": ".models",
+    "HealthStatus": ".health",
     "type_checked": ".ext.validation_pydantic",
     "resolve_project_root": ".ext.project_gitpython",
     "setup_notebook": ".notebook",
