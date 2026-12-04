@@ -128,7 +128,7 @@ class HyperLogLog:
     def jaccard_estimate(self,
         other: HyperLogLog,
     ) -> float:
-        """Estimate Jaccard similarity |A ∩ B| / |A ∪ B| via inclusion-exclusion."""
+        """Estimate Jaccard similarity ``|A ∩ B| / |A ∪ B|`` via inclusion-exclusion."""
         c_a = self.cardinality()
         c_b = other.cardinality()
         c_union = self.merge(other).cardinality()

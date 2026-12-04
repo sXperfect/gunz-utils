@@ -113,9 +113,16 @@ class TestProject(unittest.TestCase):
 
     def test_resolve_project_root_invalid_anchor(self):
         project_module._PROJECT_ROOT = None
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with self.assertRaisesRegex(RuntimeError, "Could not find project root"):
-                resolve_project_root(anchor=tmpdir, inject_to_sys_path=False)
+        # Model an anchor outside Git independently of the configured TMPDIR.
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(
+                project_module, "Repo",
+                side_effect=project_module.InvalidGitRepositoryError,
+            ),
+            self.assertRaisesRegex(RuntimeError, "Could not find project root"),
+        ):
+            resolve_project_root(anchor=tmpdir, inject_to_sys_path=False)
 
     def test_unexpected_gitpython_error_does_not_leak_message(self):
         project_module._PROJECT_ROOT = None

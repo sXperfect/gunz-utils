@@ -205,7 +205,19 @@ class TestStdlibResolveProjectRoot(unittest.TestCase):
 
     def test_raises_outside_repo(self):
         os.chdir(self._tmpdir)
-        with self.assertRaises(RuntimeError):
+        # Model a marker-free filesystem even when TMPDIR is inside a checkout.
+        from unittest.mock import patch
+
+        with (
+            patch(
+                "gunz_utils.ext.project_stdlib._walk_up_for_marker", return_value=None,
+            ),
+            patch(
+                "gunz_utils.ext.project_stdlib._git_rev_parse_toplevel",
+                return_value=None,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
             stdlib_resolve_project_root(inject_to_sys_path=False)
 
 

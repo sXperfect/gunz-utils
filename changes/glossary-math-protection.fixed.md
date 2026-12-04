@@ -1,0 +1,1 @@
+Preserve dollar-delimited and backslash-delimited mathematical notation when auto-linking glossary terms in Markdown and notebook cells. Mathematical mentions no longer consume the first eligible prose link; unclosed notation is protected conservatively.

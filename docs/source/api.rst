@@ -417,6 +417,16 @@ from :mod:`gunz_utils`.
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: gunz_utils.notebook_assets
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: gunz_utils.notebook_cli
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 
 Benchmarking namespace
 ----------------------
@@ -425,6 +435,7 @@ The benchmark package exposes its supported API through
 :mod:`gunz_utils.benchmark`.
 
 .. automodule:: gunz_utils.benchmark
+   :no-index:
    :members:
    :imported-members:
    :undoc-members:

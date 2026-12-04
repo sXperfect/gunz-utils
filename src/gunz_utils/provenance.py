@@ -182,7 +182,7 @@ class ExecutionManifest:
         Stable execution identifier.
     runtime : RuntimeProvenance
         Captured interpreter/platform/environment metadata.
-    git : GitInfo
+    git : gunz_utils.benchmark.io.GitInfo
         Repository revision metadata.
     parent_run_id : str | None
         Optional parent execution identifier.

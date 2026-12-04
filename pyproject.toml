@@ -45,6 +45,9 @@ docs = [
     "sphinx_rtd_theme>=2.0",
 ]
 
+[project.scripts]
+gunz-nb = "gunz_utils.notebook_cli:main"
+
 [project.urls]
 "Homepage" = "https://github.com/sXperfect/gunz-utils"
 "Source" = "https://github.com/sXperfect/gunz-utils"

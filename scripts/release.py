@@ -406,7 +406,9 @@ class ReleaseRepo:
     def _git(self,
         *args: str,
     ) -> str:
-        """Run a bounded, shell-free local Git command."""
+        """Run Git only for this root, never an enclosing repository."""
+        if not (self.root / ".git").exists():
+            raise ReleaseError(f"not a Git working-tree root: {self.root}")
         result = subprocess.run(
             ["git", "-C", str(self.root), *args],
             capture_output=True,
@@ -495,7 +497,7 @@ class ReleaseRepo:
                     errors.append(f"cannot parse {path.relative_to(self.root)}: {exc}")
                     continue
                 for node in ast.walk(tree):
-                    if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    if not isinstance(node, ast.Assign | ast.AnnAssign):
                         continue
                     targets = (
                         node.targets if isinstance(node, ast.Assign) else [node.target]

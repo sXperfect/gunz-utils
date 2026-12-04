@@ -755,3 +755,21 @@ aggregate gate not claimed on this environment):
   `tests/test_core/text_formatting/test_formatting_text_streaming.py`, and
   `tests/test_core/fs_io/test_fuzz_and_fault_injection.py`.
 
+
+## Notebook glossary mathematics protection (2026-12-01)
+
+- Contract: [task and proof packet](../tasks/done/2026-12-01-glossary-mathematics.md).
+- Algorithm: `notebook_assets._markdown_math_spans` and `autolink_terms`.
+- Level: A3. All 36 notebook tests and scoped Ruff pass. The broader synchronous run has 27 failures also reproduced with the original helper. Aggregate verification remains open; no A4 claim.
+- Oracles: literal mathematical strings; independent expected prose-link counts; unchanged dry-run bytes, notebook code/output dictionaries and repeated-run bytes.
+- Tests: `tests/test_notebook/test_glossary_math.py` covers Markdown/notebooks, single/double dollar and backslash delimiters, multiline/unclosed notation, escaped currency, code fences/inline code, Unicode offsets, existing links, first-only/all-mention selection and notebook-cell boundaries.
+- Limits: conservative delimiter recognition, not a full Markdown/TeX parser. An unmatched opener suppresses further links in that block. Existing source serialization behavior is unchanged.
+
+## Explicit release-root isolation (2026-12-01)
+
+- Contract: release Git operations require metadata at the explicit working-tree
+  root. A source folder nested inside another checkout must not inherit tags.
+- Evidence: `tests/test_core/test_release_tooling.py::test_nested_metadata_does_not_inherit_parent_tags`,
+  existing release workflow checks and the synchronous suite passed.
+- Level: A3. Full asynchronous, typing, packaging and cross-version gates remain
+  open. See [report](../analysis/notebook-library-checks.md).

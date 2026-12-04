@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -259,4 +260,34 @@ def test_repository_release_metadata_is_self_consistent() -> None:
     result = repo.check()
     assert result.ok, result.errors
 
-
+def test_nested_metadata_does_not_inherit_parent_tags(tmp_path: Path) -> None:
+    """A source archive inside a checkout has no tags of its own."""
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "test",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "tag", "v99.0.0"],
+        check=True,
+        capture_output=True,
+    )
+    child = tmp_path / "source"
+    child.mkdir()
+    repo = _fixture_repo(child)
+    assert repo.tags() == []
+    with pytest.raises(release.ReleaseError, match="not a Git working-tree root"):
+        repo._git("status", "--porcelain")
