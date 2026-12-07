@@ -112,3 +112,14 @@ precedent, every extraction follows three phases:
    pointing to the new package while preserving backward compatibility.
 3. **Phase 3 — Major-Version Removal:** Remove deprecated legacy modules in
    `gunz-utils 2.0.0`.
+
+---
+
+## 5. Phase 1 Bootstrap Status
+
+| Package | Local Path | Status | Initial Scope |
+|---|---|---|---|
+| `gunz-ds` | `../ds` | Phase 1 complete (`v0.1.0`) | 25 modules (`core`, `trees`, `graphs`, `probabilistic`, `cache`, `accel`) |
+| `gunz-resilience` | `../resilience` | Phase 1 complete (`v0.1.0`) | 11 extracted modules (`async_utils`, `events`, `faults`, `health`, `leases`, `limits`, `rate_limit`, `resilience`, `retry`, `signals`, `state_machine`) |
+| `gunz-provenance` | `../provenance` | Phase 1 complete (`v0.1.0`) | 11 extracted modules (`content_store`, `dag`, `experiments`, `notebook*`, `partitions`, `provenance*`, `spec`, `versioning`) |
+| `gunz-codemap` | `../codemap` | Phase 1 complete (`v0.1.0`) | 20 modules (`navigation/` + `graph/`, zero `gunz-style` dependency) |
