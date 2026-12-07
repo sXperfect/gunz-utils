@@ -74,11 +74,13 @@ Retains the cohesive ~25-module core utility belt:
 - **Depends on:** `gunz-utils>=1.18.0` (for `UNSET`, `BaseStrEnum`, base dataclasses, `hashing`, `atomic_write`), plus **optional** compiled/native extras (`gunz-ds[fast]`, `gunz-ds[numpy]`, future Rust/C extensions).
 - **Rationale:** Data structures benefit from optional native acceleration and dedicated asymptotic benchmarking without bloating `gunz-utils` with binary wheels or compiled toolchains.
 - **Tiered scope (simple $\to$ advanced):**
-  - `core`: `RingBuffer`, `BiMap`, `OrderedSet`, `DisjointSet`, `IndexedHeap`, `BitSet`
-  - `trees`: `Trie`, `IntervalTree`, `FenwickTree`, `SegmentTree`, `SkipList`
-  - `graphs`: `Graph`, `DiGraph` (BFS, DFS, Dijkstra, topological sort, Tarjan SCC, cycle detection)
-  - `probabilistic`: `BloomFilter`, `CountMinSketch`, `HyperLogLog`
-  - `cache`: `LRUCache`, `LFUCache`
+  - `core`: `RingBuffer`, `BiMap`, `OrderedSet`, `DisjointSet`, `IndexedHeap`, `BitSet` (optional `pyroaring` + `to_bytes`/`from_bytes`), `ConsistentHashRing`
+  - `trees`: `Trie`, `RadixTree`, `AhoCorasick`, `IntervalTree`, `FenwickTree`, `SegmentTree`, `SkipList`, `BTree`, `Treap`, `OrderedMap` (optional `sortedcontainers`)
+  - `graphs`: `Graph`, `DiGraph` (BFS/DFS, Dijkstra, `shortest_path`, `a_star`, `bellman_ford`, Dinic `max_flow`, topological sort, Tarjan SCC, cycle detection, Kruskal MST)
+  - `spatial`: `KDTree` (optional vectorized `numpy`), `SpatialPoint`, `QuadTree`, `Rect`
+  - `persistent`: `PersistentMap` (HAMT), `PersistentVector` (32-way bit-partitioned trie)
+  - `probabilistic`: `BloomFilter`, `CuckooFilter`, `XorFilter`, `CountMinSketch`, `HyperLogLog`, `ReservoirSampler`, `TDigest`
+  - `cache`: `LRUCache`, `LFUCache`, `TTLCache`, `S3FIFOCache`, `CacheStats`
   - `accel`: backend capability registry (`AUTO` / `PYTHON` / `NATIVE`)
 - **Gradual migration from `gunz-utils`:** `bitset.py`, `buffers.py`, `collections.py`, `graph.py`, `intervals.py`, `probabilistic.py`, `structures.py`, `trees.py`, `trie.py` (keep backward-compatible shims in `gunz-utils` until 2.0).
 
@@ -119,7 +121,7 @@ precedent, every extraction follows three phases:
 
 | Package | Local Path | Status | Initial Scope |
 |---|---|---|---|
-| `gunz-ds` | `../ds` | Phase 1 complete (`v0.1.0`) | 25 modules (`core`, `trees`, `graphs`, `probabilistic`, `cache`, `accel`) |
+| `gunz-ds` | `../ds` | Waves A–E + wheel smoke (`v0.1.0`) | 43 modules (`core`, `trees`, `graphs`, `spatial`, `persistent`, `probabilistic`, `cache`, `accel`) + 20-workload benchmarks |
 | `gunz-resilience` | `../resilience` | Phase 1 complete (`v0.1.0`) | 11 extracted modules (`async_utils`, `events`, `faults`, `health`, `leases`, `limits`, `rate_limit`, `resilience`, `retry`, `signals`, `state_machine`) |
 | `gunz-provenance` | `../provenance` | Phase 1 complete (`v0.1.0`) | 11 extracted modules (`content_store`, `dag`, `experiments`, `notebook*`, `partitions`, `provenance*`, `spec`, `versioning`) |
 | `gunz-codemap` | `../codemap` | Phase 1 complete (`v0.1.0`) | 20 modules (`navigation/` + `graph/`, zero `gunz-style` dependency) |
