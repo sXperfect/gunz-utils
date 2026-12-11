@@ -28,18 +28,19 @@ flowchart TD
     UTILS["gunz-utils (Layer 0)\nPure-Python, zero-dependency core\n(enums, UNSET, dataclasses, fs/io, hashing,\nresilience/retry/rate-limit, provenance/lineage)"]
 
     DS["gunz-ds (Layer 1)\nSimple → Advanced Data Structures\n(+ [fast, numpy, roaring])"]
-    STYLE["gunz-style (Layer 1)\nAST/Tree-sitter analysis, 596-rule\npolyglot linter & autofixer"]
+    STYLE["gunz-style (Layer 1)\nAST/Tree-sitter/TeX parsers, 606-rule\npolyglot linter & autofixer"]
     BENCH["gunz-bench (Layer 1)\nBenchmarking & regression gates"]
-    LATEX["gunz-latex (Layer 1)\nLaTeX parser, notation & build"]
 
-    CMAP["gunz-codemap (Layer 2)\nPolyglot symbols, refs, repo graphs\n& minification"]
-    PROSE["gunz-prose (Layer 2)\nEditorial & scientific prose"]
     VFS["gunz-vfs (Layer 2)\nVirtual filesystem"]
-    SYNC["gunz-sync (Layer 2)\nSynchronization"]
+    CMAP["gunz-codemap (Layer 2)\nPolyglot symbols, refs, repo graphs\n& minification"]
+    LATEX["gunz-latex (Layer 2)\nLaTeX notation checks & build"]
     RUN["gunz-run (Layer 2)\nContent-addressed DAG + SLURM"]
+    SYNC["gunz-sync (Layer 2)\nSynchronization"]
     VIZ["gunz-viz (Layer 2)\nPublication figures & .fig.json"]
 
     DATA["gunz-data (Layer 3)\nGrouped splits & manifests"]
+    PROSE["gunz-prose (Layer 3)\nNLP on code/docs, editorial & scientific prose"]
+
     ML["gunz-ml (Layer 4)\nML training & numerics"]
     CM["gunz-cm (Layer 4)\nGenomic contact matrices"]
     AGENTS["gunz-agents (Layer 4)\nAutonomous coding & workflow agents"]
@@ -47,22 +48,23 @@ flowchart TD
     DS --> UTILS
     STYLE --> UTILS
     BENCH --> UTILS
-    LATEX --> UTILS
 
-    CMAP --> UTILS
-    CMAP -.-> STYLE
-    PROSE --> UTILS
-    PROSE -.-> STYLE
-    PROSE -.-> LATEX
     VFS --> UTILS
     VFS -.-> DS
-    SYNC --> UTILS
+    CMAP --> UTILS
+    CMAP -.-> STYLE
+    LATEX --> UTILS
+    LATEX -.-> STYLE
     RUN --> UTILS
+    SYNC --> UTILS
     VIZ --> UTILS
     VIZ -.-> BENCH
 
     DATA --> UTILS
     DATA -.-> VFS
+    PROSE --> UTILS
+    PROSE --> STYLE
+    PROSE -.-> LATEX
 
     ML -.-> UTILS
     ML -.-> BENCH
