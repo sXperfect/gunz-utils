@@ -78,11 +78,13 @@ flowchart TD
     AGENTS -.-> CMAP
     AGENTS -.-> STYLE
 
-    classDef l0 fill:#1b2633,stroke:#4a7fb5,stroke-width:1.8px,color:#e6e8ec
-    classDef l1 fill:#182723,stroke:#3d8b74,stroke-width:1.8px,color:#e6e8ec
-    classDef l2 fill:#282218,stroke:#c48b3b,stroke-width:1.8px,color:#e6e8ec
-    classDef l3 fill:#291d19,stroke:#c26342,stroke-width:1.8px,color:#e6e8ec
-    classDef l4 fill:#261b20,stroke:#9a5269,stroke-width:1.8px,color:#e6e8ec
+    linkStyle default stroke:#9aa5b4,stroke-width:1.6px
+
+    classDef l0 fill:#1f2d3d,stroke:#5b9bd5,stroke-width:2px,color:#f3f4f6
+    classDef l1 fill:#1c3029,stroke:#4ea88a,stroke-width:2px,color:#f3f4f6
+    classDef l2 fill:#302618,stroke:#d99b43,stroke-width:2px,color:#f3f4f6
+    classDef l3 fill:#33211b,stroke:#d9734f,stroke-width:2px,color:#f3f4f6
+    classDef l4 fill:#2e1f26,stroke:#b86b84,stroke-width:2px,color:#f3f4f6
 
     class UTILS l0
     class DS,STYLE,BENCH,VIZ l1
