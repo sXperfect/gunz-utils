@@ -136,7 +136,16 @@ precedent, every extraction follows three phases:
 
 ## 5. Active Extracted Repository Status
 
-| Package | Local Path | Layer | Status | Current Scope |
-|---|---|---|---|---|
-| `gunz-ds` | `../ds` | Layer 1 | Waves A–F + wheel smoke (`v0.1.0`) | 44 modules, 48 exports, 37 unit/differential tests, 26-workload multi-scale benchmarks |
-| `gunz-codemap` | `../codemap` | Layer 2 | Phase 1 + unit/graph tests (`v0.1.0`) | 20 modules (`navigation/` + `graph/` + `graph/assets/`), 6 tests, 0 `gunz-style` warnings |
+| Package | Local Path | Layer | Mamba Env | Status | Current Scope |
+|---|---|---|---|---|---|
+| `gunz-ds` | `../ds` | Layer 1 | `gunz` | Waves A–F + wheel smoke (`v0.1.0`) | 44 modules, 48 exports, 37 unit/differential tests, 26-workload multi-scale benchmarks |
+| `gunz-codemap` | `../codemap` | Layer 2 | `gunz` (`+ agents_cli`) | Phase 1 + unit/graph tests (`v0.1.0`) | 20 modules (`navigation/` + `graph/` + `graph/assets/`), 6 tests, 0 `gunz-style` warnings |
+
+## 6. Corresponding Mamba Environments
+
+| Mamba Env | Path | Python | Target Layers / Scope |
+|---|---|---|---|
+| `gunz` | `/mamba/envs/gunz` | 3.12 | **Layers 0–3** shared core, parsers, tooling, and prose/viz/data packages |
+| `gunz-ml` | `/phys/data3/sxperfect/miniforge3/envs/gunz-ml` | 3.12 | **Layer 4 ML** (`gunz-ml`, `torch` CUDA 12.4, `scipy`, `matplotlib`) |
+| `gunz-cm` | `/phys/data3/sxperfect/miniforge3/envs/gunz-cm` | 3.12 | **Layer 4 Genomics** (`gunz-cm`, `cooler`, `numba`, `scipy`, `matplotlib`) |
+| `agents_cli` | `/phys/data3/sxperfect/miniforge3/envs/agents_cli` | 3.12 | **Layer 4 Agents** (`gunz-style`, `gunz-utils`, `tree-sitter` grammars, `torch+cpu`) |
