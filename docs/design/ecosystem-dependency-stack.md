@@ -30,13 +30,13 @@ flowchart TD
     DS["gunz-ds (Layer 1)\nSimple → Advanced Data Structures\n(+ [fast, numpy, roaring])"]
     STYLE["gunz-style (Layer 1)\nAST/Tree-sitter/TeX parsers, 606-rule\npolyglot linter & autofixer"]
     BENCH["gunz-bench (Layer 1)\nBenchmarking & regression gates"]
+    VIZ["gunz-viz (Layer 1)\nPublication figures & .fig.json"]
 
     VFS["gunz-vfs (Layer 2)\nVirtual filesystem"]
     CMAP["gunz-codemap (Layer 2)\nPolyglot symbols, refs, repo graphs\n& minification"]
     LATEX["gunz-latex (Layer 2)\nLaTeX notation checks & build"]
     RUN["gunz-run (Layer 2)\nContent-addressed DAG + SLURM"]
     SYNC["gunz-sync (Layer 2)\nSynchronization"]
-    VIZ["gunz-viz (Layer 2)\nPublication figures & .fig.json"]
 
     DATA["gunz-data (Layer 3)\nGrouped splits & manifests"]
     PROSE["gunz-prose (Layer 3)\nNLP on code/docs, editorial & scientific prose"]
@@ -48,17 +48,16 @@ flowchart TD
     DS --> UTILS
     STYLE --> UTILS
     BENCH --> UTILS
+    VIZ --> UTILS
 
     VFS --> UTILS
     VFS -.-> DS
     CMAP --> UTILS
-    CMAP -.-> STYLE
+    CMAP --> STYLE
     LATEX --> UTILS
     LATEX -.-> STYLE
     RUN --> UTILS
     SYNC --> UTILS
-    VIZ --> UTILS
-    VIZ -.-> BENCH
 
     DATA --> UTILS
     DATA -.-> VFS
@@ -112,10 +111,10 @@ Retains the pure-Python, zero-dependency foundation:
   - `accel`: backend capability registry (`AUTO` / `PYTHON` / `NATIVE`)
 - **Gradual migration from `gunz-utils`:** `bitset.py`, `buffers.py`, `collections.py`, `graph.py`, `intervals.py`, `probabilistic.py`, `structures.py`, `trees.py`, `trie.py` (keep backward-compatible shims in `gunz-utils` until 2.0).
 
-### Layer 1B — `gunz-codemap` (`../codemap`, **Active Extraction #2, from `gunz-style`**)
-- **Depends on:** `gunz-utils` (+ optional Tree-sitter language grammars and `parso`).
-- **Scope:** `navigation/` (polyglot symbols, references, minification) and `graph/` (static call/import graphs, metrics, queries, rendering) with zero dependency on `gunz-style`.
-- **Rationale:** Allows `gunz-agents` and IDE/MCP integrations to consume polyglot code intelligence without pulling in 590+ static linter rules.
+### Layer 2 — `gunz-codemap` (`../codemap`, **Active Extraction #2, built on `gunz-style`**)
+- **Depends on:** `gunz-utils`, `gunz-style` (+ optional Tree-sitter language grammars and `parso`).
+- **Scope:** `navigation/` (polyglot symbols, references, minification) and `graph/` (static call/import graphs, metrics, queries, rendering) built on `gunz-style`'s parsing/analysis layer.
+- **Rationale:** Gives `gunz-agents` and IDE/MCP integrations a dedicated polyglot code-intelligence surface while sharing `gunz-style`'s AST/Tree-sitter parsing primitives.
 
 ---
 
@@ -135,9 +134,9 @@ precedent, every extraction follows three phases:
 
 ---
 
-## 5. Active Layer 1 Repository Status
+## 5. Active Extracted Repository Status
 
-| Package | Local Path | Status | Current Scope |
-|---|---|---|---|
-| `gunz-ds` | `../ds` | Waves A–F + wheel smoke (`v0.1.0`) | 44 modules, 48 exports, 37 unit/differential tests, 26-workload multi-scale benchmarks |
-| `gunz-codemap` | `../codemap` | Phase 1 + unit tests (`v0.1.0`) | 20 modules (`navigation/` + `graph/`, zero `gunz-style` dependency), 4 tests, 0 `gunz-style` warnings |
+| Package | Local Path | Layer | Status | Current Scope |
+|---|---|---|---|---|
+| `gunz-ds` | `../ds` | Layer 1 | Waves A–F + wheel smoke (`v0.1.0`) | 44 modules, 48 exports, 37 unit/differential tests, 26-workload multi-scale benchmarks |
+| `gunz-codemap` | `../codemap` | Layer 2 | Phase 1 + unit/graph tests (`v0.1.0`) | 20 modules (`navigation/` + `graph/` + `graph/assets/`), 6 tests, 0 `gunz-style` warnings |
