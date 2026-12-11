@@ -78,7 +78,8 @@ flowchart TD
     AGENTS -.-> CMAP
     AGENTS -.-> STYLE
 
-    linkStyle default stroke:#9aa5b4,stroke-width:1.6px
+    linkStyle default stroke:#dbe4ee,stroke-width:2px
+    linkStyle 5,9,13,16,17,18,19,20,21,22,25,27,28 stroke:#c79a52,stroke-width:1.4px,stroke-dasharray:5 4
 
     classDef l0 fill:#1f2d3d,stroke:#5b9bd5,stroke-width:2px,color:#f3f4f6
     classDef l1 fill:#1c3029,stroke:#4ea88a,stroke-width:2px,color:#f3f4f6
