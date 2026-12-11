@@ -25,34 +25,57 @@ depend on higher layers.
 
 ```mermaid
 flowchart TD
-    UTILS["gunz-utils\nPure-Python, zero-dependency core\n(enums, UNSET sentinel, dataclasses, result,\nfs/io, hashing, serialization, env, time, concurrency,\nresilience/retry/rate-limit, provenance/lineage)"]
+    UTILS["gunz-utils (Layer 0)\nPure-Python, zero-dependency core\n(enums, UNSET, dataclasses, fs/io, hashing,\nresilience/retry/rate-limit, provenance/lineage)"]
 
-    DS["gunz-ds\nSimple → Advanced Data Structures\n(+ optional native/compiled accelerators)"]
-    CMAP["gunz-codemap\nPolyglot Tree-sitter symbols, refs,\nrepo graphs & move planning"]
+    DS["gunz-ds (Layer 1)\nSimple → Advanced Data Structures\n(+ [fast, numpy, roaring])"]
+    STYLE["gunz-style (Layer 1)\nAST/Tree-sitter analysis, 596-rule\npolyglot linter & autofixer"]
+    BENCH["gunz-bench (Layer 1)\nBenchmarking & regression gates"]
+    LATEX["gunz-latex (Layer 1)\nLaTeX parser, notation & build"]
 
-    BENCH["gunz-bench\nBenchmarking & regression gates"]
-    STYLE["gunz-style\nPolyglot static linter & autofixer"]
-    PROSE["gunz-prose\nProse & editorial analysis"]
-    VFS["gunz-vfs\nVirtual filesystem"]
-    SYNC["gunz-sync\nSynchronization"]
-    ML["gunz-ml\nML training & numerics"]
-    AGENTS["gunz-agents\nAutonomous coding & workflow agents"]
+    CMAP["gunz-codemap (Layer 2)\nPolyglot symbols, refs, repo graphs\n& minification"]
+    PROSE["gunz-prose (Layer 2)\nEditorial & scientific prose"]
+    VFS["gunz-vfs (Layer 2)\nVirtual filesystem"]
+    SYNC["gunz-sync (Layer 2)\nSynchronization"]
+    RUN["gunz-run (Layer 2)\nContent-addressed DAG + SLURM"]
+    VIZ["gunz-viz (Layer 2)\nPublication figures & .fig.json"]
+
+    DATA["gunz-data (Layer 3)\nGrouped splits & manifests"]
+    ML["gunz-ml (Layer 4)\nML training & numerics"]
+    CM["gunz-cm (Layer 4)\nGenomic contact matrices"]
+    AGENTS["gunz-agents (Layer 4)\nAutonomous coding & workflow agents"]
 
     DS --> UTILS
-    CMAP --> UTILS
-
-    BENCH --> UTILS
     STYLE --> UTILS
-    STYLE -.-> CMAP
-    STYLE -.-> DS
+    BENCH --> UTILS
+    LATEX --> UTILS
+
+    CMAP --> UTILS
+    CMAP -.-> STYLE
     PROSE --> UTILS
+    PROSE -.-> STYLE
+    PROSE -.-> LATEX
     VFS --> UTILS
     VFS -.-> DS
     SYNC --> UTILS
-    ML --> UTILS
+    RUN --> UTILS
+    VIZ --> UTILS
+    VIZ -.-> BENCH
+
+    DATA --> UTILS
+    DATA -.-> VFS
+
+    ML -.-> UTILS
+    ML -.-> BENCH
+    ML -.-> STYLE
     ML -.-> DS
+    ML -.-> DATA
+    ML -.-> VIZ
+    CM --> UTILS
+    CM --> BENCH
+    CM -.-> VIZ
     AGENTS --> UTILS
     AGENTS -.-> CMAP
+    AGENTS -.-> STYLE
 ```
 
 ---
